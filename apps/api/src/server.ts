@@ -1,0 +1,15 @@
+import { app } from "./app.js";
+import { env } from "./env.js";
+import { runExpiryJob } from "./orders.js";
+
+const server = app.listen(env.PORT, () => {
+  console.log(`API berjalan di http://localhost:${env.PORT}`);
+});
+
+const runJob = () => {
+  runExpiryJob().catch((err) => console.error("Job kedaluwarsa gagal:", err));
+};
+runJob();
+const job = setInterval(runJob, env.EXPIRY_JOB_INTERVAL_MS);
+job.unref();
+server.on("close", () => clearInterval(job));
