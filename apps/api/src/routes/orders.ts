@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../db.js';
 import { AppError, parse } from '../errors.js';
 import { createOrder } from '../orders.js';
-import { payments } from '../payments.js';
+import { paymentUrlFor } from '../payments.js';
 import { limiter } from '../rateLimit.js';
 import { signTicketQr } from '../tickets.js';
 
@@ -40,7 +40,7 @@ router.get('/orders/:accessToken', limiter(120), async (req, res) => {
   let paymentUrl: string | null = null;
   if (order.status === 'pending') {
     try {
-      paymentUrl = (await payments.createPayment({ orderId: order.id, total: order.total })).paymentUrl;
+      paymentUrl = await paymentUrlFor(order);
     } catch {
       paymentUrl = null;
     }

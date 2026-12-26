@@ -3,6 +3,7 @@ import { env } from './env.js';
 export interface PaymentInput {
   orderId: string;
   total: number;
+  finishUrl: string;
 }
 
 export interface PaymentAdapter {
@@ -16,7 +17,7 @@ const mockAdapter: PaymentAdapter = {
 };
 
 const midtransAdapter: PaymentAdapter = {
-  async createPayment({ orderId, total }) {
+  async createPayment({ orderId, total, finishUrl }) {
     const res = await fetch('https://app.sandbox.midtrans.com/snap/v1/transactions', {
       method: 'POST',
       headers: {
@@ -27,6 +28,7 @@ const midtransAdapter: PaymentAdapter = {
       body: JSON.stringify({
         transaction_details: { order_id: orderId, gross_amount: total },
         expiry: { duration: 10, unit: 'minutes' },
+        callbacks: { finish: finishUrl },
       }),
     });
     if (!res.ok) throw new Error(`Midtrans Snap gagal: HTTP ${res.status}`);
@@ -37,3 +39,24 @@ const midtransAdapter: PaymentAdapter = {
 };
 
 export const payments: PaymentAdapter = env.PAYMENT_MODE === 'midtrans' ? midtransAdapter : mockAdapter;
+
+const paymentUrls = new Map<string, { url: string; expiresAt: number }>();
+
+// Satu transaksi Snap per order: halaman status polling tiap 3 detik dan Midtrans menolak
+// order_id ganda. Cache hilang saat restart; order tetap valid sampai expires_at.
+export async function paymentUrlFor(order: {
+  id: string;
+  total: number;
+  expiresAt: Date;
+  accessToken: string;
+}): Promise<string> {
+  const cached = paymentUrls.get(order.id);
+  if (cached && cached.expiresAt > Date.now()) return cached.url;
+  const { paymentUrl } = await payments.createPayment({
+    orderId: order.id,
+    total: order.total,
+    finishUrl: `${env.APP_BASE_URL}/orders/${encodeURIComponent(order.accessToken)}`,
+  });
+  paymentUrls.set(order.id, { url: paymentUrl, expiresAt: order.expiresAt.getTime() });
+  return paymentUrl;
+}

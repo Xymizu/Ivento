@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { prisma } from './db.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { AppError } from './errors.js';
-import { payments } from './payments.js';
+import { paymentUrlFor } from './payments.js';
 
 export const ORDER_TTL_MS = 10 * 60 * 1000;
 
@@ -131,7 +131,7 @@ export async function createOrder(input: CreateOrderInput) {
 
   // Panggilan gateway di luar transaksi database.
   try {
-    const { paymentUrl } = await payments.createPayment({ orderId, total });
+    const paymentUrl = await paymentUrlFor({ id: orderId, total, expiresAt, accessToken });
     return {
       access_token: accessToken,
       payment_url: paymentUrl,
