@@ -61,6 +61,8 @@ Format QR: `base64url(ticket_id.event_id).base64url(tanda tangan Ed25519)`
 | 2026-12-26 | Kolom `taken` + update bersyarat | Hitung baris lalu insert | Rawan oversold |
 | 2026-12-26 | Job kedaluwarsa di proses API tiap 30 detik | Redis/queue | Belum dibutuhkan; 1 instance |
 | 2026-12-26 | Scan online saja | Offline | Butuh aturan sinkronisasi |
+| 2026-12-26 | Paksa sesi DB UTC di adapter Prisma (`-c timezone=UTC`) | Mengandalkan timezone server DB | Tanpa ini `timestamptz` bergeser dan order langsung kedaluwarsa |
+| 2026-12-26 | `HOST` default `0.0.0.0` | Hanya IPv6 loopback | k6/klien IPv4 harus bisa menjangkau API |
 
 ## Verifikasi & deploy
 - Verifikasi: lihat `AGENTS.md`

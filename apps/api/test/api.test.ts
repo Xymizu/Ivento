@@ -211,6 +211,18 @@ test('checkout: validasi qty, tahan stok, order pending, 409 saat habis', async 
   const category = await prisma.category.findUniqueOrThrow({ where: { id: categoryId } });
   assert.equal(category.taken, 2);
 
+  // expires_at harus 10 menit ke depan dalam skala waktu DB, bukan bergeser timezone.
+  const [ttl] = await prisma.$queryRaw<{ diff: number }[]>`
+    SELECT EXTRACT(EPOCH FROM (expires_at - now()))::float AS diff
+    FROM orders WHERE category_id = ${categoryId}::uuid ORDER BY expires_at DESC LIMIT 1`;
+  assert.ok(ttl.diff > 9 * 60 && ttl.diff <= 10 * 60 + 5, `TTL order tidak 10 menit: ${ttl.diff}`);
+  await runExpiryJob();
+  assert.equal(
+    (await prisma.order.findUniqueOrThrow({ where: { id: created.orders.at(-1)! } })).status,
+    'pending',
+  );
+  assert.equal((await prisma.category.findUniqueOrThrow({ where: { id: categoryId } })).taken, 2);
+
   const page = await api('GET', `/orders/${order.body.access_token}`);
   assert.equal(page.status, 200);
   assert.equal(page.body.status, 'pending');

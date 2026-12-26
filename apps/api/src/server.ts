@@ -2,8 +2,8 @@ import { app } from "./app.js";
 import { env } from "./env.js";
 import { runExpiryJob } from "./orders.js";
 
-const server = app.listen(env.PORT, () => {
-  console.log(`API berjalan di http://localhost:${env.PORT}`);
+const server = app.listen(env.PORT, env.HOST, () => {
+  console.log(`API berjalan di http://${env.HOST}:${env.PORT}`);
 });
 
 const runJob = () => {

@@ -4,6 +4,7 @@ import { AppError, errorHandler } from './errors.js';
 import adminRoutes from './routes/admin.js';
 import authRoutes from './routes/auth.js';
 import eventsRoutes from './routes/events.js';
+import mockRoutes from './routes/mock.js';
 import ordersRoutes from './routes/orders.js';
 import scanRoutes from './routes/scan.js';
 import webhooksRoutes from './routes/webhooks.js';
@@ -15,6 +16,7 @@ app.use(authRoutes);
 app.use(eventsRoutes);
 app.use(adminRoutes);
 app.use(ordersRoutes);
+app.use(mockRoutes);
 app.use(webhooksRoutes);
 app.use(scanRoutes);
 
