@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'theme.dart';
 
 String formatClock(DateTime time) {
   final h = time.hour.toString().padLeft(2, '0');
@@ -16,41 +17,49 @@ class ResultScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final (Color background, IconData icon, String title, List<String> details) =
+    final (Color background, Color accent, String tag, IconData icon, String title, List<String> details) =
         switch (outcome) {
       ScanAccepted() => (
-          const Color(0xFF15803D),
+          IventoColors.green3,
+          IventoColors.green,
+          '( lolos )',
           Icons.check_circle_outline,
           'Masuk',
           const <String>[],
         ),
       ScanUsed(:final usedAt, :final gate) => (
-          const Color(0xFFB91C1C),
+          IventoColors.pink,
+          IventoColors.red,
+          '( ditolak )',
           Icons.block,
           'Sudah dipakai',
           ['Gate: $gate', 'Jam: ${formatClock(usedAt)}'],
         ),
       ScanInvalid() => (
-          const Color(0xFFB91C1C),
+          IventoColors.pink,
+          IventoColors.red,
+          '( ditolak )',
           Icons.gpp_bad_outlined,
           'Tidak valid',
           const <String>[],
         ),
       ScanOffline() => (
-          const Color(0xFFB91C1C),
+          IventoColors.pink,
+          IventoColors.red,
+          '( ditolak )',
           Icons.wifi_off,
           'Tidak ada koneksi',
           const <String>['Tiket tidak diloloskan, coba scan ulang'],
         ),
       ScanFailed(:final message) => (
-          const Color(0xFFB91C1C),
+          IventoColors.pink,
+          IventoColors.red,
+          '( ditolak )',
           Icons.error_outline,
           'Gagal memeriksa tiket',
           [message],
         ),
     };
-
-    const foreground = Colors.white;
 
     return Scaffold(
       backgroundColor: background,
@@ -66,24 +75,43 @@ class ResultScreen extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(icon, size: 112, color: foreground),
+                        IventoTag(tag),
+                        const SizedBox(height: 24),
+                        Container(
+                          width: 112,
+                          height: 112,
+                          decoration: BoxDecoration(
+                            color: IventoColors.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: IventoColors.ink,
+                              width: iventoLine,
+                            ),
+                          ),
+                          child: Icon(icon, size: 56, color: accent),
+                        ),
                         const SizedBox(height: 24),
                         Text(
                           title,
                           textAlign: TextAlign.center,
-                          style: theme.textTheme.displaySmall?.copyWith(
-                            color: foreground,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: theme.textTheme.displaySmall,
                         ),
                         for (final line in details) ...[
                           const SizedBox(height: 12),
-                          Text(
-                            line,
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.headlineSmall?.copyWith(
-                              color: foreground,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 6,
                             ),
+                            decoration: BoxDecoration(
+                              color: IventoColors.surface,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: IventoColors.ink,
+                                width: iventoLine,
+                              ),
+                            ),
+                            child: Text(line, style: iventoMono),
                           ),
                         ],
                       ],
@@ -96,13 +124,6 @@ class ResultScreen extends StatelessWidget {
                 height: 56,
                 child: FilledButton.icon(
                   onPressed: () => Navigator.of(context).pop(),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: foreground,
-                    foregroundColor: background,
-                    textStyle: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
                   icon: const Icon(Icons.qr_code_scanner),
                   label: const Text('Scan berikutnya'),
                 ),

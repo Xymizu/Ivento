@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ivento_scanner/api.dart';
 import 'package:ivento_scanner/result_screen.dart';
+import 'package:ivento_scanner/theme.dart';
 
 Color _background(WidgetTester tester) {
   final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
@@ -14,7 +15,7 @@ void main() {
       const MaterialApp(home: ResultScreen(outcome: ScanAccepted())),
     );
     expect(find.text('Masuk'), findsOneWidget);
-    expect(_background(tester), const Color(0xFF15803D));
+    expect(_background(tester), IventoColors.green3);
     expect(find.text('Scan berikutnya'), findsOneWidget);
   });
 
@@ -32,15 +33,15 @@ void main() {
     expect(find.text('Sudah dipakai'), findsOneWidget);
     expect(find.text('Gate: Gate A'), findsOneWidget);
     expect(find.text('Jam: 09:05'), findsOneWidget);
-    expect(_background(tester), const Color(0xFFB91C1C));
+    expect(_background(tester), IventoColors.pink);
   });
 
-  testWidgets('Tidak valid tampil merah dengan teks', (tester) async {
+  testWidgets('Tidak valid tampil pink dengan teks', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(home: ResultScreen(outcome: ScanInvalid())),
     );
     expect(find.text('Tidak valid'), findsOneWidget);
-    expect(_background(tester), const Color(0xFFB91C1C));
+    expect(_background(tester), IventoColors.pink);
   });
 
   testWidgets('Offline tampil Tidak ada koneksi', (tester) async {
@@ -48,7 +49,7 @@ void main() {
       const MaterialApp(home: ResultScreen(outcome: ScanOffline())),
     );
     expect(find.text('Tidak ada koneksi'), findsOneWidget);
-    expect(_background(tester), const Color(0xFFB91C1C));
+    expect(_background(tester), IventoColors.pink);
   });
 
   testWidgets('Scan berikutnya menutup layar hasil', (tester) async {

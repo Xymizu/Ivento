@@ -79,4 +79,25 @@ void main() {
     );
     expect(await api.login('petugas@example.com', 'rahasia'), 'abc');
   });
+
+  test('events memakai endpoint sesuai penugasan dan token', () async {
+    final api = ApiClient(
+      baseUrl: 'http://test',
+      client: MockClient((req) async {
+        expect(req.url.path, '/scan/events');
+        expect(req.headers['Authorization'], 'Bearer token-uji');
+        return http.Response(
+          jsonEncode({
+            'events': [
+              {'id': 'event-1', 'name': 'Konser', 'venue': 'GBK'},
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    final events = await api.events(token: 'token-uji');
+    expect(events, hasLength(1));
+    expect(events.first.name, 'Konser');
+  });
 }

@@ -15,7 +15,16 @@ Semua pembayaran hanya sandbox. Tidak ada uang sungguhan, refund, atau transfer 
 | [03](docs/specs/2026-12-26-03-pembayaran-webhook.md) | Pembayaran mock/Midtrans, webhook, tiket | Selesai |
 | [04](docs/specs/2026-12-26-04-tiket-qr.md) | Tiket QR bertanda tangan Ed25519, halaman tiket "Demo" | Selesai |
 | [05](docs/specs/2026-12-26-05-scan-pintu.md) | Scan pintu + aplikasi scanner Flutter | Selesai (kecuali uji dua HP fisik) |
+| [06](docs/specs/2026-12-27-06-akun-peran-approval.md) | Login opsional pembeli (magic link), registrasi & approval promotor, audit log dasar | Selesai |
+| [07](docs/specs/2026-12-27-07-event-promotor.md) | Event milik promotor, draft/upload poster/publish, approval event, petugas per event | Selesai |
+| [08](docs/specs/2026-12-27-08-discovery-event.md) | Halaman publik lengkap, cari/filter, hitung mundur, share | Selesai |
+| [09](docs/specs/2026-12-27-09-jadwal-promo.md) | Jadwal penjualan per kategori (harga per tahap) & kode promo | Selesai |
+| [10](docs/specs/2026-12-27-10-email-tiket.md) | E-tiket email ber-QR & halaman "Tiket Saya" | Selesai |
+| [11](docs/specs/2026-12-27-11-dashboard-promotor.md) | Dashboard penjualan promotor & export CSV peserta | Selesai |
+| [12](docs/specs/2026-12-27-12-admin-operasional.md) | Tindak lanjut `needs_review` admin & audit log lengkap | Selesai |
 | Deploy | Deploy publik | Belum disiapkan |
+
+Rencana fitur V2 ada di [`PRD.md`](PRD.md) requirement R11-R25 dan [`plan.md`](plan.md). Fase 1-7 sudah jalan: login opsional pembeli via magic link (outbox dev), pendaftaran promotor + approval admin, event milik promotor (draft, upload poster ke disk lokal, ajukan publish, approval/reject admin), penugasan petugas per event, pencarian/filter event, detail lengkap (deskripsi, lineup, jadwal, venue/peta, FAQ, share), hitung mundur berbasis waktu server, jadwal penjualan per kategori dengan harga per tahap, kode promo (percent/fixed, kuota, masa berlaku; kuota kembali saat order kedaluwarsa), e-tiket email ber-QR (outbox dev + retry; gagal kirim tidak membatalkan tiket), halaman "Tiket Saya" dengan klaim order guest lewat email terverifikasi, dashboard penjualan promotor (tiket terjual, pendapatan, grafik harian WIB, check-in) dengan export CSV peserta yang aman dari formula injection, tindak lanjut order `needs_review` oleh admin (`mark_paid`/`cancel` dengan alasan tercatat), dan audit log lengkap dengan filter aktor/aksi/tanggal. Halaman: `/buyer/login`, `/buyer/tickets`, `/promotor`, `/promotor/register`, `/admin`, dan scanner hanya menampilkan event yang ditugaskan ke petugas. Poster tersimpan di `apps/api/uploads/` (bisa diubah lewat `UPLOAD_DIR`).
 
 ## Arsitektur
 
@@ -23,15 +32,16 @@ Semua pembayaran hanya sandbox. Tidak ada uang sungguhan, refund, atau transfer 
 flowchart LR
     Pembeli[Browser pembeli] -->|HTTP/HTTPS| Web[Vite / React SPA]
     Admin[Browser admin] --> Web
-    Web -->|/auth /events /admin /orders /webhooks /scan| API[Express API<br/>+ job kedaluwarsa 30 dtk]
-    Scanner[Aplikasi Flutter petugas] -->|POST /auth/login, /scan| API
+    Web -->|/auth /events /admin /promotor /uploads /orders /webhooks /scan| API[Express API<br/>+ job kedaluwarsa 30 dtk]
+    Scanner[Aplikasi Flutter petugas] -->|POST /auth/login, GET /scan/events, POST /scan| API
     API -->|update bersyarat| DB[(PostgreSQL)]
     Midtrans[Midtrans sandbox] -->|POST /webhooks/midtrans| API
     API -->|payment_url| Pembeli
 ```
 
 - **`apps/web`**: React + Vite + TypeScript. Halaman publik (`/`, `/events/:id`, `/orders/:token`,
-  `/mock-pay/:orderId`) dan dashboard admin (`/admin`).
+  `/mock-pay/:orderId`), login pembeli (`/buyer/login`), tiket pembeli (`/buyer/tickets`), dashboard promotor (`/promotor`), dan
+  dashboard admin (`/admin`).
 - **`apps/api`**: Express + Zod + Prisma + PostgreSQL. Harga dan total dihitung di server. Stok dan
   status tiket hanya diubah lewat `UPDATE ... WHERE` bersyarat.
 - **`apps/scanner`**: Flutter Android. Login petugas, pilih event, isi gate, scan QR, layar hasil
@@ -60,6 +70,7 @@ Prasyarat: Node.js 22+, PostgreSQL 18 lokal, JDK + Android SDK untuk build scann
 npm install
 cp .env.example .env    # isi DATABASE_URL, JWT_SECRET, TICKET_SIGNING_PRIVATE_KEY, dll
 npm run db:migrate && npm run seed
+npm run seed:demo       # opsional: 4 event dummy + poster SVG (ditandai [DUMMY])
 npm run dev             # API :3000 dan web :5173
 ```
 
@@ -72,9 +83,11 @@ node -e "const {generateKeyPairSync}=require('crypto');const {privateKey}=genera
 Variabel penting di `.env` (nama lengkap ada di `.env.example`):
 
 - `APP_BASE_URL`: URL publik web, dipakai untuk `payment_url` dan redirect setelah bayar.
-- `PAYMENT_MODE`: `mock` (tanpa Midtrans) atau `midtrans` (butuh `MIDTRANS_SERVER_KEY`).
+- `PAYMENT_MODE`: `mock` (tanpa Midtrans) atau `midtrans` (butuh `MIDTRANS_SERVER_KEY` dan `MIDTRANS_SIGNATURE_KEY`).
+- `MIDTRANS_SIGNATURE_KEY`: key verifikasi signature webhook; kalau kosong fallback ke `MIDTRANS_SERVER_KEY`.
 - `RATE_LIMIT_DISABLED=true` hanya untuk load test.
 - `HOST` default `0.0.0.0`; `PORT` default `3000`.
+- `UPLOAD_DIR` (opsional): folder poster upload; default `uploads` relatif terhadap proses API (`apps/api/uploads`).
 
 Alur demo:
 
@@ -107,21 +120,24 @@ npm run lint && npm run typecheck && npm test && npm run build
 cd apps/scanner && flutter analyze && flutter test
 ```
 
-Hasil terakhir (26 Desember 2026):
+Hasil terakhir (27 Desember 2026):
 
 | Pemeriksaan | Hasil |
 |---|---|
 | `npm run lint` | lulus |
 | `npm run typecheck` | lulus (api + web) |
-| `npm test` | 7/7 test API lulus (12 subtest), termasuk scan paralel, tiket QR diubah, batas kuota, kedaluwarsa order, dan regresi timezone `expires_at` |
+| `npm test` | 38/38 subtest API lulus, termasuk resolve `needs_review` (sukses/gagal stok-promo rollback/resolve paralel) & audit log admin/promotor, dashboard penjualan & CSV peserta (agregasi paid, harian WIB, IDOR, escaping formula), e-tiket email idempoten/gagal kirim/pembayaran terlambat, klaim & otorisasi "Tiket Saya", jadwal penjualan & promo (harga tahap, diskon, promo habis/kedaluwarsa, checkout bersamaan, kuota kembali saat expired, bayar terlambat ? `needs_review`, webhook total diskon), filter/pencarian & detail event + `server_time`, auth/approval promotor, magic link, IDOR & approval event, upload poster, penugasan petugas & otorisasi scan, scan paralel, tiket QR diubah, batas kuota, kedaluwarsa order, dan regresi timezone `expires_at` |
 | `npm run build` | lulus (tsc + vite build) |
 | `flutter analyze` | no issues found |
-| `flutter test` | 11/11 lulus (layar hasil 5, klien API 6) |
+| `flutter test` | 12/12 lulus (layar hasil 5, klien API 7) |
 | Smoke web headless (skrip manual, tidak di-commit) | alur checkout -> mock pay -> QR "Demo" -> "Tiket habis" dan alur admin 9 langkah lulus |
 
 Yang **tidak** dicakup test otomatis: kamera nyata di HP, pembayaran Midtrans sandbox sungguhan
 (hanya adapter + signature webhook yang dites), dan pembukaan kamera dengan izin ditolak di
-perangkat fisik.
+perangkat fisik. Alur pembayaran Midtrans sandbox nyata dan scan APK di HP sudah diuji manual.
+
+Catatan: pengujian manual webhook Midtrans butuh server key dan signature key sandbox yang cocok
+di `.env`, serta URL ngrok yang diisi di Payment Notification URL dashboard Midtrans.
 
 ## Hasil load test k6
 
@@ -192,7 +208,7 @@ Belum disiapkan. Saat deploy nanti, `apps/web` perlu di-build
   baca-lalu-tulis untuk stok/status.
 - **QR tiket**: `base64url(ticket_id.event_id).base64url(Ed25519_signature)`. Verifikasi menolak
   encoding non-kanonik sehingga mengubah satu karakter pun gagal. Private key hanya di server.
-- **Webhook Midtrans**: verifikasi SHA512 `order_id+status_code+gross_amount+server_key`, nominal
+- **Webhook Midtrans**: verifikasi SHA512 `order_id+status_code+gross_amount+MIDTRANS_SIGNATURE_KEY`, nominal
   dicocokkan, idempoten. Pembayaran yang datang setelah order kedaluwarsa menjadi `paid` (stok
   masih ada) atau `needs_review` (stok sudah habis).
 - **Job kedaluwarsa** berjalan di proses API tiap 30 detik. Untuk skala ini satu instance cukup.
@@ -201,8 +217,8 @@ Belum disiapkan. Saat deploy nanti, `apps/web` perlu di-build
 
 - Deploy HTTPS ke VPS belum dijalankan (tidak ada VPS/domain di mesin ini); file deploy belum
   disiapkan.
-- Uji manual dua HP dengan satu tiket dan pembayaran Midtrans sandbox nyata belum dilakukan;
-  yang teruji adalah scan paralel di test API (tepat satu `accepted`) dan webhook dengan signature
-  buatan.
+- Pembayaran Midtrans sandbox nyata dan scan APK di HP sudah diuji manual (tiket tidak bisa dipakai
+  dua kali). Uji dua HP fisik bersamaan dengan satu tiket masih belum dilakukan; yang teruji adalah
+  scan paralel di test API (tepat satu `accepted`) dan scan ulang di perangkat.
 - Video demo dua HP belum dibuat karena tidak ada perangkat Android/kamera yang terdeteksi.
 - p95 load test lokal masih di atas 1 detik dan perlu diukur ulang di VPS.

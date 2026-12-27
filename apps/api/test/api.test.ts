@@ -28,6 +28,7 @@ let baseUrl = '';
 const created = { users: [] as string[], events: [] as string[], categories: [] as string[], orders: [] as string[] };
 let adminToken = '';
 let petugasToken = '';
+let petugasId = '';
 let eventId = '';
 let categoryId = '';
 
@@ -104,6 +105,7 @@ before(async () => {
       select: { id: true },
     });
     created.users.push(user.id);
+    if (role === 'petugas') petugasId = user.id;
   }
 });
 
@@ -161,6 +163,9 @@ test('admin: CRUD event & kategori, event unpublished tidak tampil ke publik', a
   assert.equal(createdEvent.status, 201);
   eventId = createdEvent.body.id;
   created.events.push(eventId);
+  const assign = await api('PUT', `/admin/events/${eventId}/staff`, { user_ids: [petugasId] }, adminToken);
+  assert.equal(assign.status, 200);
+  assert.deepEqual(assign.body.staff.map((s: { id: string }) => s.id), [petugasId]);
 
   const list = await api('GET', '/events');
   assert.ok(!list.body.events.some((e: { id: string }) => e.id === eventId));
@@ -192,6 +197,7 @@ test('admin: CRUD event & kategori, event unpublished tidak tampil ke publik', a
     name: 'Reguler',
     price: 100000,
     remaining: 100,
+    sale_windows: [],
   });
 });
 
@@ -308,7 +314,15 @@ test('scan: QR diubah/di event lain invalid, scan paralel tepat satu accepted, s
     { qr: qr1, event_id: otherEvent.body.id, gate: 'G1' },
     petugasToken,
   );
-  assert.deepEqual(wrongEvent.body, { result: 'invalid' });
+  assert.equal(wrongEvent.status, 403);
+  assert.equal(wrongEvent.body.error.code, 'FORBIDDEN');
+  const wrongEventAdmin = await api(
+    'POST',
+    '/scan',
+    { qr: qr1, event_id: otherEvent.body.id, gate: 'G1' },
+    adminToken,
+  );
+  assert.deepEqual(wrongEventAdmin.body, { result: 'invalid' });
 
   const pair = await Promise.all([
     api('POST', '/scan', { qr: qr1, event_id: eventId, gate: 'G1' }, petugasToken),
@@ -384,5 +398,12 @@ test('admin: event/kategori yang sudah punya pesanan tidak bisa dihapus', async 
   const hide = await api('PATCH', `/admin/events/${eventId}`, { published: false }, adminToken);
   assert.equal(hide.status, 200);
   assert.equal((await api('GET', `/events/${eventId}`)).status, 404);
+  const hiddenOrder = await api('POST', '/orders', {
+    category_id: categoryId,
+    qty: 1,
+    buyer_name: 'Budi',
+    buyer_email: 'budi@example.com',
+  });
+  assert.equal(hiddenOrder.status, 404);
   await api('PATCH', `/admin/events/${eventId}`, { published: true }, adminToken);
 });

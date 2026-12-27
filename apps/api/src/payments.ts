@@ -50,8 +50,12 @@ export async function paymentUrlFor(order: {
   expiresAt: Date;
   accessToken: string;
 }): Promise<string> {
+  const now = Date.now();
   const cached = paymentUrls.get(order.id);
-  if (cached && cached.expiresAt > Date.now()) return cached.url;
+  if (cached && cached.expiresAt > now) return cached.url;
+  for (const [id, entry] of paymentUrls) {
+    if (entry.expiresAt <= now) paymentUrls.delete(id);
+  }
   const { paymentUrl } = await payments.createPayment({
     orderId: order.id,
     total: order.total,

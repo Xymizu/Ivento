@@ -2,7 +2,18 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import type { IncomingMessage } from 'node:http';
 
-const apiPrefixes = ['/auth', '/events', '/admin', '/orders', '/webhooks', '/scan', '/mock-pay'];
+const apiPrefixes = [
+  '/auth',
+  '/events',
+  '/admin',
+  '/promotor',
+  '/uploads',
+  '/orders',
+  '/buyer',
+  '/webhooks',
+  '/scan',
+  '/mock-pay',
+];
 const apiTarget = process.env.API_PROXY_TARGET ?? 'http://localhost:3000';
 
 const proxy = Object.fromEntries(

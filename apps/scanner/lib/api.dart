@@ -121,8 +121,8 @@ class ApiClient {
     return data['token'] as String;
   }
 
-  Future<List<EventSummary>> events() async {
-    final res = await _send('GET', '/events');
+  Future<List<EventSummary>> events({required String token}) async {
+    final res = await _send('GET', '/scan/events', token: token);
     if (res.statusCode != 200) {
       throw ApiException(
         res.statusCode,

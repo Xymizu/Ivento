@@ -5,13 +5,13 @@
 | Owner | Ri (Arif Muhamad Fahri) |
 | Status | Draft |
 | Target release | TBD |
-| Last updated | 2026-12-26 |
+| Last updated | 2026-12-27 |
 | Links | Desain, repo, issue: TBD |
 
 ## 1. Problem Alignment
 
 ### Description
-Web penjualan tiket konser untuk satu promotor dengan beberapa event, ditambah aplikasi Android (Flutter) untuk memeriksa tiket di pintu masuk. Proyek portofolio dengan event fiktif dan pembayaran sandbox.
+Web penjualan tiket konser dengan beberapa event, ditambah aplikasi Android (Flutter) untuk memeriksa tiket di pintu masuk. V1 berjalan untuk satu promotor; V2 menambahkan akun promotor terkurasi yang didaftarkan dan disetujui admin. Proyek portofolio dengan event fiktif dan pembayaran sandbox.
 
 ### Problem
 Saat banyak orang membeli bersamaan, promotor berisiko menjual tiket melebihi kuota. Di pintu masuk, petugas tidak bisa memastikan tiket itu asli dan belum dipakai hanya dengan melihatnya (screenshot terlihat sama).
@@ -22,9 +22,10 @@ Asumsi, belum divalidasi ke promotor. Alasan mengerjakan: melatih dan menunjukka
 ### Audience
 - Pembeli tiket yang memakai HP.
 - Admin promotor yang mengatur event.
+- Promotor (V2): pengelola event yang mendaftar akun dan disetujui admin.
 - Petugas pintu masuk.
 
-Bukan target: marketplace multi-penyelenggara, event dengan kursi bernomor.
+Bukan target: marketplace terbuka tanpa kurasi, event dengan kursi bernomor.
 
 ### Goals & Success Metrics
 | Goal | Metric | Baseline | Target | Diukur dengan |
@@ -35,7 +36,8 @@ Bukan target: marketplace multi-penyelenggara, event dengan kursi bernomor.
 | Antrean pintu lancar (guardrail) | Waktu scan sampai hasil muncul | Belum ada | < 2 detik | Uji di HP |
 
 ### Non-Goals
-- Multi-penyelenggara dan pencairan dana, karena memperlebar scope tanpa menambah nilai teknis utama.
+- Marketplace terbuka tanpa kurasi dan pencairan dana otomatis ke promotor; V2 hanya menambah akun promotor yang disetujui admin.
+- Promotor membuat atau menerbitkan event tanpa persetujuan admin.
 - Pilih kursi di denah, karena kompleks dan bisa menyusul.
 - Scan offline di V1, karena butuh aturan sinkronisasi tersendiri.
 - Uang sungguhan, refund, dan transfer tiket, karena ini demo.
@@ -54,6 +56,21 @@ Pembeli memilih event dan kategori, stok ditahan 10 menit, lalu membayar lewat g
 | 3 | As an admin, I want mengatur event, kategori, harga, dan kuota, so that penjualan terkendali. | Must |
 | 4 | When memeriksa antrean, I want hasil scan yang langsung jelas, so I can memutuskan tanpa ragu. | Must |
 | 5 | As an admin, I want melihat penjualan dan jumlah yang sudah masuk, so that bisa memantau acara. | Should |
+| 6 | As a pembeli, I want login opsional dengan Google atau magic link dan membuka halaman "Tiket Saya", so that tiket tetap bisa diakses walau tab ditutup. Checkout sebagai guest tetap bisa. | V2 Should |
+| 7 | As a pembeli, I want menerima e-tiket lewat email, so that tiket bisa ditunjukkan dari mana saja. | V2 Should |
+| 8 | As a pembeli, I want mencari dan memfilter event berdasarkan kota, tanggal, dan kategori, so that menemukan event yang cocok. | V2 Should |
+| 9 | As a pembeli, I want halaman detail lengkap (banner, deskripsi, lineup, jadwal, peta venue, FAQ, tombol share), so that yakin sebelum membeli. | V2 Should |
+| 10 | As a pembeli, I want melihat hitung mundur penjualan dan batas bayar, so that tidak melewatkan waktu. | V2 Should |
+| 11 | As a promotor, I want mendaftar akun lalu disetujui admin, so that bisa mengelola event sendiri. | V2 Must |
+| 12 | As a promotor, I want membuat event dengan upload poster, draft, dan publish, so that event siap dijual setelah disetujui. | V2 Must |
+| 13 | As a promotor, I want mengatur jadwal penjualan per kategori (presale, reguler), so that harga/tahap penjualan terkendali. | V2 Should |
+| 14 | As a promotor, I want membuat kode promo, so that bisa memberi potongan harga. | V2 Should |
+| 15 | As a promotor, I want dashboard penjualan (tiket terjual, pendapatan, grafik harian, check-in), so that memantau performa event. | V2 Should |
+| 16 | As a promotor, I want export daftar peserta ke CSV, so that data peserta bisa dipakai di pintu. | V2 Should |
+| 17 | As a promotor, I want mengatur petugas per event, so that hanya petugas terkait yang memindai event tersebut. | V2 Must |
+| 18 | As an admin, I want menyetujui promotor dan event, so that hanya pihak terkurasi yang tayang. | V2 Must |
+| 19 | As an admin, I want menangani order needs_review, so that pembayaran bermasalah bisa diselesaikan. | V2 Must |
+| 20 | As an admin, I want catatan aktivitas (audit log), so that perubahan penting bisa dilacak. | V2 Should |
 
 ### Key Flows
 **Beli tiket**
@@ -69,6 +86,18 @@ Pembeli memilih event dan kategori, stok ditahan 10 menit, lalu membayar lewat g
 3. Hasil: **Masuk** (hijau), **Sudah dipakai** (merah, dengan jam dan gate), atau **Tidak valid** (merah).
 4. Tanpa koneksi, app menampilkan "Tidak ada koneksi" dan tidak meloloskan tiket.
 
+**Tiket saya (V2)**
+1. Pembeli bisa checkout tanpa akun; setelah lunas, e-tiket dikirim ke email.
+2. Pembeli bisa login opsional dengan Google atau magic link.
+3. Halaman "Tiket Saya" menampilkan semua tiket milik akun/email tersebut, termasuk QR.
+
+**Kelola event oleh promotor (V2)**
+1. Promotor mendaftar akun dan menunggu persetujuan admin.
+2. Promotor membuat event (upload poster, deskripsi, lineup, jadwal, peta, FAQ), simpan sebagai draft.
+3. Promotor mengajukan publish; admin menyetujui event sebelum tayang.
+4. Promotor mengatur kategori + jadwal penjualan (presale/reguler), kode promo, dan petugas per event.
+5. Promotor memantau penjualan/check-in di dashboard dan mengekspor daftar peserta ke CSV.
+
 ### Requirements & Acceptance Criteria
 | # | Requirement | Acceptance criteria (bisa dites) | Priority |
 |---|---|---|---|
@@ -82,9 +111,24 @@ Pembeli memilih event dan kategori, stok ditahan 10 menit, lalu membayar lewat g
 | R8 | Akses berbasis peran | Endpoint admin dan scan menolak pengguna tanpa peran yang sesuai | Must |
 | R9 | CRUD event dan kategori | Kuota tidak bisa diturunkan di bawah jumlah terjual dan ditahan | Must |
 | R10 | Dashboard | Angka terjual dan masuk diperbarui dalam 10 detik | Should |
+| R11 | Login opsional pembeli | Login Google/magic link membuka halaman "Tiket Saya"; checkout guest tetap berjalan tanpa login | V2 Should |
+| R12 | E-tiket email | Setelah order paid, e-tiket berisi QR dikirim ke email pembeli; gagal kirim tidak membatalkan tiket | V2 Should |
+| R13 | Cari & filter event | Filter kota, tanggal, dan kategori menghasilkan daftar yang sesuai; kombinasi kosong tampil empty state | V2 Should |
+| R14 | Detail event lengkap | Halaman detail menampilkan banner, deskripsi, lineup, jadwal, peta venue, FAQ, dan tombol share | V2 Should |
+| R15 | Hitung mundur | Hitung mundur penjualan dan batas bayar tampil dan berubah sesuai waktu server | V2 Should |
+| R16 | Registrasi promotor | Promotor mendaftar akun; akun belum aktif sampai disetujui admin | V2 Must |
+| R17 | Event promotor | Promotor bisa membuat event dengan upload poster, simpan draft, dan publish; event hanya tayang setelah disetujui admin | V2 Must |
+| R18 | Jadwal penjualan per kategori | Kategori bisa punya tahap presale/reguler dengan rentang waktu; di luar jadwal tidak bisa dibeli | V2 Should |
+| R19 | Kode promo | Kode promo memotong total sesuai aturan dan kuota; kode salah/kedaluwarsa ditolak | V2 Should |
+| R20 | Dashboard promotor | Menampilkan tiket terjual, pendapatan, grafik harian, dan jumlah check-in untuk event milik promotor | V2 Should |
+| R21 | Export peserta CSV | Promotor bisa mengunduh CSV daftar peserta event miliknya; data promotor lain tidak ikut | V2 Should |
+| R22 | Petugas per event | Admin/promotor menugaskan petugas ke event; petugas hanya bisa scan event yang ditugaskan | V2 Must |
+| R23 | Approval admin | Admin bisa menyetujui/menolak promotor dan event; yang ditolak/tidak disetujui tidak tayang | V2 Must |
+| R24 | Tindak lanjut needs_review | Admin bisa melihat daftar needs_review dan memilih selesaikan/refund manual dengan alasan tercatat | V2 Must |
+| R25 | Audit log | Aksi penting (login admin, approval, ubah event, promo, needs_review) tercatat dengan aktor, waktu, dan objek | V2 Should |
 
 ### Design
-- Web: daftar event, detail event, checkout, halaman tiket, dashboard admin. Poster dan nama artis buatan sendiri, dengan label "Demo".
+- Web: daftar event (V2: pencarian + filter kota/tanggal/kategori), detail event (V2: banner, deskripsi, lineup, jadwal, peta venue, FAQ, share), checkout, halaman tiket + "Tiket Saya", dashboard admin, dan dashboard promotor. Poster dan nama artis buatan sendiri, dengan label "Demo".
 - App: login, pilih event, kamera scan, layar hasil penuh berwarna disertai teks.
 
 ### Assumptions, Risks & Dependencies
@@ -102,14 +146,19 @@ Pembeli memilih event dan kategori, stok ditahan 10 menit, lalu membayar lewat g
 |---|---|---|---|
 | Nama produk? | Ri | Desain | |
 | Stack backend final? | Ri | Mulai coding | |
-| Pembeli perlu akun atau cukup email? | Ri | Mulai coding | Usulan: cukup email |
+| Pembeli perlu akun atau cukup email? | Ri | Mulai coding | V1: cukup email (guest checkout). V2: login opsional Google/magic link untuk "Tiket Saya" |
 | Hosting di mana? | Ri | Load test | |
+| Layanan email untuk e-tiket? | Ri | V2 (R12) | TBD |
+| Penyimpanan upload poster? | Ri | V2 (R17) | TBD |
+| Penyedia peta venue? | Ri | V2 (R14) | TBD |
+| Aturan kode promo (batas pemakaian, kedaluwarsa, per promotor)? | Ri | V2 (R19) | TBD |
 
 ## 3. Launch Plan
 
 ### Scope Rilis
-- V1 (MVP): R1-R9, scan online, 2-3 event dummy.
-- Berikutnya: dashboard real-time (R10), email e-tiket, mode offline per gate, waiting room, denah kursi.
+- V1 (MVP, selesai): R1-R9, scan online, 2-3 event dummy.
+- V2 (rencana perluasan): fitur pembeli (R11-R15), fitur promotor (R16-R21), fitur admin (R22-R25), plus dashboard real-time (R10).
+- Berikutnya (belum dijadwalkan): mode offline per gate, waiting room, denah kursi, pembayaran/refund sungguhan.
 
 ### Rollout
 Deploy demo publik setelah semua requirement Must lulus. Coba dulu dengan beberapa teman. Berhenti dan perbaiki jika ada oversold atau scan ganda.
@@ -118,6 +167,6 @@ Deploy demo publik setelah semua requirement Must lulus. Coba dulu dengan bebera
 Jalankan k6 dan tes scan paralel setiap rilis. Simpan hasilnya di README. Jika p95 di atas 1 detik, profil query sebelum menambah server.
 
 ## Appendix
-- Change log: 2026-12-26, draft awal.
+- Change log: 2026-12-26, draft awal. 2026-12-27, menambahkan rencana fitur V2 (pembeli, promotor, admin) dan menyesuaikan non-goals promotor terkurasi.
 - FAQ: Apakah pembayarannya asli? Tidak, hanya sandbox.
 - Referensi: TBD.

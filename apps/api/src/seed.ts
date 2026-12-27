@@ -25,8 +25,8 @@ for (const user of users) {
   const passwordHash = await hash(user.password, 10);
   await prisma.user.upsert({
     where: { email: user.email },
-    update: { passwordHash, role: user.role },
-    create: { email: user.email, passwordHash, role: user.role },
+    update: { passwordHash, role: user.role, status: 'approved', rejectionReason: null },
+    create: { email: user.email, passwordHash, role: user.role, status: 'approved' },
   });
   console.log(`Seed ${user.role}: ${user.email}`);
 }

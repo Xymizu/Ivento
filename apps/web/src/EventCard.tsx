@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
+  approveEvent,
   createCategory,
   deleteCategory,
   deleteEvent,
@@ -8,6 +9,10 @@ import {
   updateEvent,
 } from './api';
 import type { AdminCategory, AdminEvent } from './api';
+import { EventDetailFields } from './EventDetailFields';
+import { detailFormFromEvent, detailFormPayload } from './eventDetailForm';
+import type { EventDetailForm } from './eventDetailForm';
+import { useLanguage } from './i18n';
 
 type Shared = {
   token: string;
@@ -27,14 +32,25 @@ function toLocalInput(iso: string) {
 }
 
 export function EventCard({ token, event, describeError, onChanged, onDeleted }: CardProps) {
+  const { t } = useLanguage();
   const [name, setName] = useState(event.name);
   const [venue, setVenue] = useState(event.venue);
   const [startsAt, setStartsAt] = useState(toLocalInput(event.starts_at));
   const [posterUrl, setPosterUrl] = useState(event.poster_url ?? '');
   const [published, setPublished] = useState(event.published);
+  const [detail, setDetail] = useState<EventDetailForm>(() => detailFormFromEvent(event));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const idPrefix = `event-${event.id}`;
+
+  useEffect(() => {
+    setName(event.name);
+    setVenue(event.venue);
+    setStartsAt(toLocalInput(event.starts_at));
+    setPosterUrl(event.poster_url ?? '');
+    setPublished(event.published);
+    setDetail(detailFormFromEvent(event));
+  }, [event]);
 
   async function run(action: () => Promise<AdminEvent>, fallback: string) {
     setBusy(true);
@@ -60,27 +76,31 @@ export function EventCard({ token, event, describeError, onChanged, onDeleted }:
           starts_at: new Date(startsAt).toISOString(),
           poster_url: posterUrl.trim() || null,
           published,
+          ...detailFormPayload(detail),
         }),
-      'Gagal menyimpan event',
+      t.saveEventError,
     );
   }
 
   function togglePublished() {
     void run(
-      () => updateEvent(token, event.id, { published: !event.published }),
-      'Gagal mengubah status tayang',
+      () =>
+        !event.published && event.status === 'pending_review'
+          ? approveEvent(token, event.id)
+          : updateEvent(token, event.id, { published: !event.published }),
+      t.togglePublishError,
     );
   }
 
   async function remove() {
-    if (!window.confirm(`Hapus event "${event.name}"?`)) return;
+    if (!window.confirm(t.deleteEventConfirm(event.name))) return;
     setBusy(true);
     setError('');
     try {
       await deleteEvent(token, event.id);
       onDeleted();
     } catch (err) {
-      setError(describeError(err, 'Gagal menghapus event'));
+      setError(describeError(err, t.deleteEventError));
       setBusy(false);
     }
   }
@@ -96,50 +116,76 @@ export function EventCard({ token, event, describeError, onChanged, onDeleted }:
     <article className="event-card" aria-labelledby={`${idPrefix}-title`}>
       <div className="event-head">
         <h3 id={`${idPrefix}-title`}>{event.name}</h3>
-        <span className={event.published ? 'state live' : 'state'}>
-          {event.published ? 'Tayang' : 'Tersembunyi'}
+        <span className={event.published && event.status === 'approved' ? 'state live' : 'state'}>
+          {event.status === 'pending_review'
+            ? t.statusPendingReview
+            : event.status === 'rejected'
+              ? t.statusRejected
+              : event.published
+                ? t.statusPublished
+                : event.status === 'draft'
+                  ? 'Draft'
+                  : t.statusHidden}
         </span>
       </div>
+      {event.promoter && (
+        <p className="meta">
+          {t.promoterPrefix}
+          {event.promoter.organization ?? event.promoter.name ?? event.promoter.email}
+        </p>
+      )}
+      {event.status === 'rejected' && event.rejection_reason && (
+        <p className="meta">
+          {t.rejectionReasonPrefix}
+          {event.rejection_reason}
+        </p>
+      )}
 
-      <form onSubmit={save} className="grid">
-        <label>
-          Nama event
-          <input value={name} onChange={(e) => setName(e.target.value)} required />
-        </label>
-        <label>
-          Lokasi
-          <input value={venue} onChange={(e) => setVenue(e.target.value)} required />
-        </label>
-        <label>
-          Mulai
-          <input
-            type="datetime-local"
-            value={startsAt}
-            onChange={(e) => setStartsAt(e.target.value)}
-            required
-          />
-        </label>
-        <label>
-          URL poster (opsional)
-          <input type="url" value={posterUrl} onChange={(e) => setPosterUrl(e.target.value)} />
-        </label>
+      <form onSubmit={save} className="event-form">
+        <fieldset className="form-section">
+          <legend>{t.formMainInfo}</legend>
+          <div className="form-grid">
+            <label className="span-2">
+              {t.eventNameLabel}
+              <input value={name} onChange={(e) => setName(e.target.value)} required />
+            </label>
+            <label>
+              {t.venueLabel}
+              <input value={venue} onChange={(e) => setVenue(e.target.value)} required />
+            </label>
+            <label>
+              {t.startsAtLabel}
+              <input
+                type="datetime-local"
+                value={startsAt}
+                onChange={(e) => setStartsAt(e.target.value)}
+                required
+              />
+            </label>
+            <label className="span-2">
+              {t.posterUrlLabel}
+              <input type="url" value={posterUrl} onChange={(e) => setPosterUrl(e.target.value)} />
+            </label>
+          </div>
+        </fieldset>
+        <EventDetailFields idPrefix={idPrefix} value={detail} onChange={setDetail} />
         <label className="check">
           <input
             type="checkbox"
             checked={published}
             onChange={(e) => setPublished(e.target.checked)}
           />
-          Tampil ke pembeli
+          {t.visibleToBuyers}
         </label>
         <div className="actions">
           <button type="submit" disabled={busy}>
-            {busy ? 'Memproses...' : 'Simpan event'}
+            {busy ? t.processing : t.saveEvent}
           </button>
           <button type="button" className="ghost" onClick={togglePublished} disabled={busy}>
-            {event.published ? 'Sembunyikan' : 'Tayangkan'}
+            {event.published ? t.hideEvent : t.publishEvent}
           </button>
           <button type="button" className="danger" onClick={remove} disabled={busy}>
-            Hapus event
+            {t.deleteEventButton}
           </button>
         </div>
       </form>
@@ -150,9 +196,9 @@ export function EventCard({ token, event, describeError, onChanged, onDeleted }:
       )}
 
       <div className="categories">
-        <h4>Kategori tiket</h4>
+        <h4>{t.ticketCategoriesTitle}</h4>
         {event.categories.length === 0 ? (
-          <p className="empty">Belum ada kategori. Tambahkan minimal satu agar tiket bisa dijual.</p>
+          <p className="empty">{t.noCategoriesHint}</p>
         ) : (
           event.categories.map((category) => (
             <CategoryRow
@@ -188,6 +234,7 @@ type RowProps = Shared & {
 };
 
 function CategoryRow({ token, category, describeError, onSaved, onDeleted }: RowProps) {
+  const { t } = useLanguage();
   const [name, setName] = useState(category.name);
   const [price, setPrice] = useState(String(category.price));
   const [quota, setQuota] = useState(String(category.quota));
@@ -208,21 +255,21 @@ function CategoryRow({ token, category, describeError, onSaved, onDeleted }: Row
         }),
       );
     } catch (err) {
-      setError(describeError(err, 'Gagal menyimpan kategori'));
+      setError(describeError(err, t.saveCategoryError));
     } finally {
       setBusy(false);
     }
   }
 
   async function remove() {
-    if (!window.confirm(`Hapus kategori "${category.name}"?`)) return;
+    if (!window.confirm(t.deleteCategoryConfirm(category.name))) return;
     setBusy(true);
     setError('');
     try {
       await deleteCategory(token, category.id);
       onDeleted();
     } catch (err) {
-      setError(describeError(err, 'Gagal menghapus kategori'));
+      setError(describeError(err, t.deleteCategoryError));
       setBusy(false);
     }
   }
@@ -231,11 +278,11 @@ function CategoryRow({ token, category, describeError, onSaved, onDeleted }: Row
     <div className="category">
       <form onSubmit={save} className="category-row">
         <label htmlFor={`${prefix}-name`}>
-          Nama kategori
+          {t.categoryNameLabel}
           <input id={`${prefix}-name`} value={name} onChange={(e) => setName(e.target.value)} required />
         </label>
         <label htmlFor={`${prefix}-price`}>
-          Harga (Rp)
+          {t.priceIdrLabel}
           <input
             id={`${prefix}-price`}
             type="number"
@@ -247,7 +294,7 @@ function CategoryRow({ token, category, describeError, onSaved, onDeleted }: Row
           />
         </label>
         <label htmlFor={`${prefix}-quota`}>
-          Kuota
+          {t.quotaLabel}
           <input
             id={`${prefix}-quota`}
             type="number"
@@ -259,14 +306,14 @@ function CategoryRow({ token, category, describeError, onSaved, onDeleted }: Row
           />
         </label>
         <p className="metric">
-          Terjual/ditahan <strong>{category.taken}</strong>
+          {t.takenLabel} <strong>{category.taken}</strong>
         </p>
         <div className="actions">
           <button type="submit" disabled={busy}>
-            {busy ? 'Memproses...' : 'Simpan'}
+            {busy ? t.processing : t.saveButton}
           </button>
           <button type="button" className="danger" onClick={remove} disabled={busy}>
-            Hapus
+            {t.deleteButton}
           </button>
         </div>
       </form>
@@ -285,6 +332,7 @@ type AddProps = Shared & {
 };
 
 function AddCategoryForm({ token, eventId, describeError, onCreated }: AddProps) {
+  const { t } = useLanguage();
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
   const [quota, setQuota] = useState('');
@@ -307,7 +355,7 @@ function AddCategoryForm({ token, eventId, describeError, onCreated }: AddProps)
       setPrice('');
       setQuota('');
     } catch (err) {
-      setError(describeError(err, 'Gagal menambah kategori'));
+      setError(describeError(err, t.addCategoryError));
     } finally {
       setBusy(false);
     }
@@ -317,17 +365,17 @@ function AddCategoryForm({ token, eventId, describeError, onCreated }: AddProps)
     <div className="category add">
       <form onSubmit={submit} className="category-row">
         <label htmlFor={`${prefix}-name`}>
-          Kategori baru
+          {t.newCategoryLabel}
           <input
             id={`${prefix}-name`}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Contoh: Reguler"
+            placeholder={t.newCategoryPlaceholder}
             required
           />
         </label>
         <label htmlFor={`${prefix}-price`}>
-          Harga (Rp)
+          {t.priceIdrLabel}
           <input
             id={`${prefix}-price`}
             type="number"
@@ -340,7 +388,7 @@ function AddCategoryForm({ token, eventId, describeError, onCreated }: AddProps)
           />
         </label>
         <label htmlFor={`${prefix}-quota`}>
-          Kuota
+          {t.quotaLabel}
           <input
             id={`${prefix}-quota`}
             type="number"
@@ -354,7 +402,7 @@ function AddCategoryForm({ token, eventId, describeError, onCreated }: AddProps)
         </label>
         <div className="actions">
           <button type="submit" disabled={busy}>
-            {busy ? 'Menyimpan...' : 'Tambah kategori'}
+            {busy ? t.saving : t.addCategoryButton}
           </button>
         </div>
       </form>

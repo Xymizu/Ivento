@@ -21,6 +21,7 @@ const schema = z.object({
   MIDTRANS_SERVER_KEY: z.string().min(1),
   MIDTRANS_SIGNATURE_KEY: z.string().min(1).optional(),
   RATE_LIMIT_DISABLED: truthy,
+  TRUST_PROXY: truthy,
   EXPIRY_JOB_INTERVAL_MS: z.coerce.number().int().positive().default(30000),
 });
 

@@ -9,7 +9,7 @@ Status: draft, sumber rincian endpoint. Ringkasan ada di `docs/architecture.md`;
 - Waktu: ISO 8601 UTC (`2026-12-26T10:00:00.000Z`).
 - Uang: integer rupiah (tanpa desimal).
 - ID: UUID string.
-- Auth: header `Authorization: Bearer <jwt>`. JWT berisi `sub` (user id) dan `role` (`admin` / `petugas`), ada `exp`. Token hilang/kedaluwarsa/tidak valid → `401`.
+- Auth: header `Authorization: Bearer <jwt>`. JWT berisi `sub` (user/buyer id) dan `role` (`admin` / `petugas` / `promotor` / `buyer`), ada `exp`. Token hilang/kedaluwarsa/tidak valid → `401`.
 - Validasi input memakai Zod; input tidak valid → `400` tanpa efek samping.
 - Harga dan total selalu dihitung server; nilai uang dari client diabaikan/ditolak.
 - Endpoint publik (`/auth/login`, `/events*`, `/orders*`, `/webhooks/*`) memakai rate limit; lewat batas → `429`.
@@ -24,14 +24,17 @@ Status: draft, sumber rincian endpoint. Ringkasan ada di `docs/architecture.md`;
 
 ## Hak akses
 
-| Endpoint | Publik | petugas | admin |
-|---|---|---|---|
-| `POST /auth/login` | ya | - | - |
-| `GET /events`, `GET /events/:id` | ya | ya | ya |
-| `POST /orders`, `GET /orders/:access_token` | ya | ya | ya |
-| `POST /webhooks/midtrans` | ya (verifikasi signature) | - | - |
-| `/admin/*` | 401 | 403 | ya |
-| `POST /scan` | 401 | ya | ya |
+| Endpoint | Publik | petugas | promotor | admin |
+|---|---|---|---|---|
+| `POST /auth/login`, `/auth/register/promotor`, `/auth/magic-link/*` | ya | ya | ya | ya |
+| `GET /auth/me` | - | token sendiri | token sendiri | token sendiri |
+| `GET /events`, `GET /events/:id`, `/uploads/*` | ya | ya | ya | ya |
+| `POST /orders`, `GET /orders/:access_token` | ya | ya | ya | ya |
+| `GET /buyer/orders` | - | - | ya (pembeli) | ya (pembeli) |
+| `POST /webhooks/midtrans` | ya (verifikasi signature) | - | - | - |
+| `/promotor/*` | 401 | 403 | ya (event miliknya) | 403 |
+| `/admin/*` | 401 | 403 | 403 | ya |
+| `GET /scan/events`, `POST /scan` | 401 | event yang ditugaskan | 403 | semua event approved |
 
 ## Auth
 
@@ -39,15 +42,45 @@ Status: draft, sumber rincian endpoint. Ringkasan ada di `docs/architecture.md`;
 
 Request: `{ "email": "admin@demo.test", "password": "..." }`
 
-Response `200`: `{ "token": "<jwt>" }`
+Response `200`: `{ "token": "<jwt>", "role": "admin" | "petugas" | "promotor" | "buyer" }`
 
 Error: `400 VALIDATION_ERROR`; `401 INVALID_CREDENTIALS` (email tidak ada atau password salah, pesan sama untuk keduanya).
 
-Akun admin dan petugas hanya dibuat lewat seed. Tidak ada registrasi publik, reset password, atau refresh token.
+Akun admin dan petugas hanya dibuat lewat seed. Promotor mendaftar lewat endpoint publik dan harus disetujui admin sebelum bisa login. Tidak ada reset password atau refresh token.
+
+### POST /auth/register/promotor
+
+Request: `{ "name": "...", "organization": "...", "email": "...", "password": "min 8 karakter" }`
+
+Response `201`: `{ "status": "pending" }`. Error: `409 EMAIL_TAKEN`.
+
+### POST /auth/login (promotor)
+
+Selain admin/petugas, akun promotor berstatus `approved` bisa login. Promotor `pending` → `403 ACCOUNT_PENDING`; `rejected` → `403 ACCOUNT_REJECTED`.
+
+### Magic link pembeli (opsional)
+
+- `POST /auth/magic-link/request` body `{ "email": "..." }` → `202 { "message": "..." }`. Di luar `NODE_ENV=production` menyertakan `dev_link`. Link berlaku 15 menit dan sekali pakai; email dicatat di `email_outbox`.
+- `POST /auth/magic-link/verify` body `{ "token": "..." }` → `200 { "token": "<jwt pembeli>", "buyer": { "id": "uuid", "email": "..." } }`. Error: `400 INVALID_MAGIC_LINK`.
+- `GET /auth/me` (butuh token) → data akun sesuai role (`admin`/`petugas`/`promotor`/`buyer`).
+
+### Approval promotor (admin)
+
+- `GET /admin/promoters` → `{ "promoters": [{ id, email, name, organization, status, rejection_reason }] }`.
+- `POST /admin/promoters/:id/approve` → promotor jadi `approved`.
+- `POST /admin/promoters/:id/reject` body `{ "reason": "..." }` → promotor jadi `rejected` dengan alasan.
+- Approve/reject tercatat di `audit_logs` (`promotor_approve` / `promotor_reject`).
+
+### Kelola akun (admin)
+
+- `GET /admin/users` → `{ "users": [{ id, email, name, organization, role, status, rejection_reason }] }` untuk semua akun non-pembeli.
+- `POST /admin/users` body `{ "email", "password" (min 8), "role": "admin" | "petugas" | "promotor", "name"?, "organization"? }` → `201` akun langsung `approved`; email terpakai → `409 EMAIL_TAKEN`. Audit: `user_create`.
+- `POST /admin/users/:id/approve` → `approved`, alasan penolakan dikosongkan. Audit: `user_approve`.
+- `POST /admin/users/:id/reject` body `{ "reason": "..." }` (wajib, trim 1..500) → `rejected` dengan alasan; menolak akun sendiri → `409 CANNOT_MODIFY_SELF`. Audit: `user_reject`.
 
 ## Events (publik)
 
-Event yang tampil hanya yang `published = true`. Sisa stok = `quota - taken`.
+Event yang tampil hanya yang `published = true` dan `status = 'approved'`. Sisa stok = `quota - taken`.
 
 ### GET /events
 
@@ -70,13 +103,17 @@ Response `200`:
 }
 ```
 
-Daftar kosong = `{ "events": [] }` (UI menampilkan "Belum ada event"). Event yang belum published tidak ikut.
+Query opsional: `q` (cari case-insensitive di nama, venue, kota, deskripsi, lineup), `city`, `category` (cocok case-insensitive dengan `city`/`category_label`), `date_from`, `date_to` (ISO 8601 dengan offset, inklusif; format salah atau `date_from` > `date_to` ? `400 VALIDATION_ERROR`).
+
+Response `200`: `{ "events": [...], "filters": { "cities": [...], "categories": [...] } }`. `filters` berisi semua opsi dari event tayang (tidak ikut terfilter). Event yang belum published, masih draft, menunggu review, atau ditolak tidak ikut.
+
+Field event publik: `id, name, venue, starts_at, poster_url, description, city, category_label, venue_address, map_url, lineup, schedule, faq, categories`. `faq` array `{ question, answer }` (kosong bila belum ada). Tiap kategori berisi `id, name, price, remaining, sale_windows`; `sale_windows` array `{ id, name, starts_at, ends_at, price }` berurutan waktu.
 
 ### GET /events/:id
 
-Response `200`: satu objek event dengan bentuk yang sama seperti item di atas.
+Response `200`: satu objek event dengan bentuk yang sama seperti item di atas, ditambah `server_time` (ISO 8601) untuk hitung mundur.
 
-Error: `404 NOT_FOUND` (tidak ada atau belum published).
+Error: `404 NOT_FOUND` (tidak ada atau belum approved/published).
 
 ## Admin: events dan categories
 
@@ -135,6 +172,27 @@ Error: `404 NOT_FOUND`; `409 QUOTA_BELOW_TAKEN` jika `quota` baru < `taken`.
 
 Response `204`. Error: `404 NOT_FOUND`; `409 CATEGORY_HAS_ORDERS` jika kategori sudah punya pesanan.
 
+## Promotor: event, poster, staff
+
+Semua butuh role `promotor` yang sudah approved. Event promotor lain diperlakukan `404 NOT_FOUND`.
+
+- `GET /promotor/events` → `{ "events": [ objek event promotor ] }`; field: `id, name, venue, starts_at, poster_url, published, status, published_at, rejection_reason, categories`.
+- `POST /promotor/events` body `{ name, venue, starts_at, poster_url? }` → `201` event `status: "draft"`, `published: false`. `poster_url` boleh URL absolut atau URL relatif `/uploads/...` hasil upload.
+- `PATCH /promotor/events/:id` body sebagian field event → `200`. Hanya boleh saat status `draft` atau `rejected`; selain itu `409 EVENT_LOCKED`.
+- `POST /promotor/events/:id/submit` → `200 status: "pending_review"`. Hanya dari `draft`/`rejected`; selain itu `409 INVALID_EVENT_STATE`.
+- `POST /promotor/upload/poster` body biner gambar (Content-Type `image/png`, `image/jpeg`, atau `image/webp`, maks 2 MB) → `201 { url, mime, size }`. Isi diperiksa lewat magic bytes dan harus cocok dengan Content-Type. Error: `400 INVALID_IMAGE`, `413 PAYLOAD_TOO_LARGE`. File disimpan di folder upload lokal dan disajikan di `GET /uploads/:file`.
+- `GET /promotor/petugas` → `{ "petugas": [{ id, email, name }] }` (hanya role `petugas` approved).
+- `GET /promotor/events/:id/staff` → `{ "staff": [{ id, email, name }] }`.
+- `PUT /promotor/events/:id/staff` body `{ "user_ids": ["uuid", ...] }` → mengganti seluruh daftar petugas event; duplikat diabaikan; selain petugas approved → `400 INVALID_STAFF`. Tercatat di `audit_logs` (`event_staff_update`).
+
+## Admin: approval event & staff
+
+- `GET /admin/events?status=pending_review` memfilter antrean review. Objek admin event menambah field `status, published_at, rejection_reason, promoter`.
+- `POST /admin/events/:id/approve` → hanya dari `pending_review`; menjadi `approved`, `published: true`, `published_at` terisi. Selain itu `409 INVALID_EVENT_STATE`. Audit: `event_approve`.
+- `POST /admin/events/:id/reject` body `{ "reason": "..." }` → hanya dari `pending_review`; menjadi `rejected`, `published: false`, alasan tersimpan. Audit: `event_reject`.
+- `GET /admin/events/:id/staff` dan `PUT /admin/events/:id/staff` (body sama dengan promotor) untuk menugaskan petugas; audit: `event_staff_update`.
+- `GET /admin/petugas` → daftar petugas approved.
+
 ## Orders (publik)
 
 Status order: `pending`, `paid`, `expired`, `needs_review`. `access_token` adalah token acak (>= 128 bit) dan tidak bisa ditebak; salah token → `404`.
@@ -144,12 +202,16 @@ Status order: `pending`, `paid`, `expired`, `needs_review`. `access_token` adala
 Request:
 
 ```json
-{ "category_id": "uuid", "qty": 2, "buyer_name": "Budi", "buyer_email": "budi@example.com" }
+{ "category_id": "uuid", "qty": 2, "buyer_name": "Budi", "buyer_email": "budi@example.com", "promo_code": "HEMAT10" }
 ```
 
 Aturan:
-- `qty` integer 1..4.
-- Harga diambil dari database; `total = price * qty`.
+- `qty` integer 1..4. `promo_code` opsional.
+- Harga diambil dari database: jika kategori punya `sale_windows`, wajib ada tahap aktif (`starts_at <= now < ends_at`, memakai `now()` DB); tidak ada ? `409 SALE_WINDOW_CLOSED`. Tanpa jadwal memakai harga kategori.
+- Promo dicari berdasarkan promotor event + kode uppercase: tidak ada/nonaktif/salah event/di luar masa berlaku ? `400 PROMO_INVALID`; kuota habis ? `409 PROMO_EXHAUSTED`.
+- Diskon `percent` = `floor(harga ? qty ? value / 100)`; `fixed` = `min(value, harga ? qty)`; total minimal 0. `total = harga ? qty ? diskon`. `used_count` naik bersyarat di transaksi yang sama dengan tahan stok.
+- Saat order `pending` kedaluwarsa, stok dan kuota promo dikembalikan. Pembayaran terlambat setelah expired mencoba menahan ulang stok dan kuota promo; bila salah satu tidak tersedia ? `needs_review`.
+- Webhook mencocokkan `gross_amount` dengan `total` yang sudah didiskon.
 - Dalam satu transaksi database:
   `UPDATE categories SET taken = taken + :qty WHERE id = :id AND taken + :qty <= quota`
   lalu buat order `status = pending`, `expires_at = now() + interval '10 minutes'`.
@@ -185,6 +247,8 @@ Response `200`:
 
 - `tickets` hanya berisi QR jika `status = paid`; selain itu array kosong (QR tidak pernah dikirim sebelum lunas).
 - `payment_url` hanya untuk `status = pending` (boleh dibuat ulang lewat adapter bila perlu); selain itu `null`.
+- `email_status` adalah status kirim e-tiket (`queued`/`sent`/`failed`) atau `null` bila belum/tidak ada email; alamat dan isi email tidak pernah dikembalikan.
+- Saat order bertransisi ke `paid` (termasuk pembayaran terlambat yang berhasil), satu email e-tiket (`template = eticket`, `order_id` unik) dibuat di transaksi yang sama dengan penerbitan tiket, lalu dikirim worker di luar transaksi. Retry maksimal 3 kali; gagal kirim hanya menandai email `failed` dan tidak membatalkan tiket. Di dev, outbox mencatat dan menganggap email terkirim; provider production belum dikonfigurasi.
 - Selama `status = pending`, UI menampilkan "Memverifikasi pembayaran".
 - `status = needs_review` dan `expired` ditampilkan apa adanya; tidak ada QR.
 - `404 NOT_FOUND` untuk token tidak dikenal.
@@ -197,9 +261,43 @@ Response `200`:
 | `pending` | `expired` | Job tiap 30 detik untuk `expires_at < now()`; atau gagal membuat URL bayar; atau notifikasi deny/cancel/expire |
 | `expired` | `paid` | Webhook lunas datang terlambat dan stok berhasil ditahan ulang → tiket terbit |
 | `expired` | `needs_review` | Webhook lunas datang terlambat tetapi stok habis → tanpa tiket |
-| `paid`, `needs_review` | - | final |
+| `needs_review` | `paid` | Resolve admin `mark_paid`: stok (dan kuota promo bila ada) berhasil ditahan ulang -> tiket terbit + email |
+| `needs_review` | `expired` | Resolve admin `cancel` (refund manual): status ditutup, stok/kuota tidak disentuh |
+| `paid`, `expired` | - | final |
 
-Semua perubahan status memakai `UPDATE ... WHERE id = :id AND status = :status_sebelumnya` (bersyarat). Pengembalian stok saat expired juga bersyarat dan hanya terjadi sekali.
+Semua perubahan status memakai `UPDATE ... WHERE id = :id AND status = :status_sebelumnya` (bersyarat). Pengembalian stok saat expired juga bersyarat dan hanya terjadi sekali. Transisi ke `paid` (termasuk dari `expired` dan resolve admin `mark_paid`) membuat satu email e-tiket; transisi ke `needs_review` tidak membuat email. Saat order masuk `needs_review` karena pembayaran terlambat, `paid_at` diisi waktu pembayaran diterima.
+
+### GET /buyer/orders
+
+Auth: role `buyer` (Bearer token hasil magic link). Tanpa token/token salah  `401`; role lain  `403`.
+
+Response `200`: `{ "orders": [{ id, access_token, qty, total, discount, paid_at, event: { id, name, venue, starts_at }, category: { id, name }, tickets: [{ id, seq, qr }] }] }` hanya order `paid` yang `buyer_id`-nya milik pembeli ini, terbaru dulu. QR memakai token bertanda tangan yang sama dengan halaman order.
+
+## Admin: operasional needs_review & audit log
+
+Semua endpoint di bagian ini hanya untuk role `admin` (tanpa token `401`, role lain `403`).
+
+### GET /admin/needs-review
+
+Response `200`: `{ "orders": [{ id, qty, total, discount, buyer_name, buyer_email, paid_at, expires_at, event: { id, name }, category: { id, name }, promo_code }] }` hanya order berstatus `needs_review`, terbaru dulu berdasarkan `expires_at`.
+
+### POST /admin/orders/:id/resolve
+
+Request: `{ "action": "mark_paid" | "cancel", "reason": "alasan wajib 1..500 karakter" }`.
+
+- `mark_paid`: dalam satu transaksi, ubah bersyarat `needs_review -> paid` (`paid_at = COALESCE(paid_at, now())`), tahan ulang stok (`taken + qty <= quota`), tahan ulang kuota promo (bila order memakai promo: aktif, dalam masa berlaku, kuota tersedia), terbitkan tiket, dan buat email e-tiket. Gagal stok -> `409 STOCK_UNAVAILABLE`; gagal promo -> `409 PROMO_UNAVAILABLE`; keduanya rollback total dan order tetap `needs_review`. Pengiriman email dilakukan di luar transaksi.
+- `cancel`: ubah bersyarat `needs_review -> expired` tanpa menyentuh stok/kuota/tiket (sudah dilepas saat masuk `needs_review`).
+- Order tidak ada -> `404 NOT_FOUND`; status bukan `needs_review` -> `409 INVALID_ORDER_STATE`; input tidak valid -> `400 VALIDATION_ERROR`.
+- Response `200`: `{ "id": "uuid", "status": "paid" | "expired", "resolution": "mark_paid" | "cancel", "reason": "..." }`.
+- Audit: `order_resolve` dengan `entity_type = order`, `metadata = { resolution, reason }`. Resolve paralel hanya satu yang sukses.
+
+### GET /admin/audit-logs
+
+Query opsional: `actor` (UUID user atau email user, case-insensitive untuk email), `action` (nama aksi persis), `from`, `to` (ISO 8601 dengan offset, inklusif), `limit` (default 50, 1..200), `offset` (default 0). Nilai query tidak valid atau `from > to` -> `400 VALIDATION_ERROR`.
+
+Response `200`: `{ "logs": [{ id, actor_user_id, actor_role, actor_email, action, entity_type, entity_id, metadata, created_at }], "total": n }` urut `created_at` turun (lalu `id` turun). `actor_email` dari tabel `users` bila ada. Aktor tidak dikenal -> daftar kosong.
+
+Aksi penting yang dicatat: `admin_login`; `promotor_register`, `promotor_approve`, `promotor_reject`; `event_approve`, `event_reject`, `event_create`, `event_update`, `event_delete`, `event_submit`; `category_create`, `category_update`, `category_delete`; `event_staff_update`; `sale_window_create`, `sale_window_update`, `sale_window_delete`; `promo_create`, `promo_update`, `promo_delete`; `order_resolve`.
 
 ## Webhook pembayaran
 
@@ -208,7 +306,7 @@ Semua perubahan status memakai `UPDATE ... WHERE id = :id AND status = :status_s
 Request: notifikasi Midtrans (JSON). Field yang dipakai: `order_id` (= `orders.id`), `status_code`, `gross_amount` (string desimal, mis. `"200000.00"`), `signature_key`, `transaction_status`, `fraud_status`.
 
 Verifikasi:
-1. `signature_key == SHA512_hex(order_id + status_code + gross_amount + MIDTRANS_SERVER_KEY)`. Salah → `403 INVALID_SIGNATURE`, status tidak berubah.
+1. `signature_key == SHA512_hex(order_id + status_code + gross_amount + MIDTRANS_SIGNATURE_KEY)`. `gross_amount` memakai string persis dari body. Salah → `403 INVALID_SIGNATURE`, status tidak berubah.
 2. `order_id` dikenal dan `gross_amount` (dibulatkan/dibandingkan sebagai integer rupiah) == `orders.total`. Tidak cocok → `400 AMOUNT_MISMATCH`, status tidak berubah.
 3. Lunas = `transaction_status = settlement`, atau `capture` dengan `fraud_status = accept`.
 4. Selain status yang dikenal (mis. `deny`, `cancel`, `expire`) → order `pending → expired` (bersyarat) dan stok kembali sekali; yang sudah final diabaikan.
@@ -228,7 +326,13 @@ Redirect browser setelah bayar bukan bukti lunas; status hanya berubah dari webh
 
 ## Scan pintu
 
+### GET /scan/events
+
+Auth: role `petugas` atau `admin`. Response `200`: `{ "events": [{ id, name, venue }] }`. Admin melihat semua event `approved` + `published`; petugas hanya event yang ditugaskan padanya lewat `event_staff`.
+
 ### POST /scan
+
+Petugas yang tidak ditugaskan ke `event_id` → `403 FORBIDDEN` (admin selalu boleh).
 
 Auth: role `petugas` atau `admin`. Tanpa token/token invalid → `401`; role lain → `403`. Input tidak valid → `400 VALIDATION_ERROR`.
 
@@ -266,6 +370,9 @@ Response selalu `200` untuk hasil scan yang valid diproses:
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Body/parameter tidak valid |
 | 400 | `AMOUNT_MISMATCH` | Nominal webhook ≠ total order |
+| 400 | `INVALID_IMAGE` | File poster bukan PNG/JPEG/WebP valid |
+| 400 | `INVALID_STAFF` | User yang ditugaskan bukan petugas approved |
+| 400 | `PROMO_INVALID` | Kode promo tidak valid/nonaktif/kedaluwarsa/salah event |
 | 401 | `UNAUTHORIZED` | Token tidak ada/invalid/kedaluwarsa |
 | 401 | `INVALID_CREDENTIALS` | Login gagal |
 | 403 | `FORBIDDEN` | Role tidak sesuai |
@@ -276,9 +383,19 @@ Response selalu `200` untuk hasil scan yang valid diproses:
 | 409 | `QUOTA_BELOW_TAKEN` | Kuota baru < taken |
 | 409 | `EVENT_HAS_ORDERS` | Hapus event yang sudah punya pesanan |
 | 409 | `CATEGORY_HAS_ORDERS` | Hapus kategori yang sudah punya pesanan |
+| 409 | `EVENT_LOCKED` | Promotor mengedit event yang sedang review/approved |
+| 409 | `INVALID_EVENT_STATE` | Transisi status event tidak diizinkan |
+| 409 | `SALE_WINDOW_CLOSED` | Kategori tidak sedang dijual pada tahap aktif |
+| 409 | `PROMO_EXHAUSTED` | Kuota kode promo sudah habis |
+| 409 | `PROMO_CODE_EXISTS` | Kode promo sudah dipakai promotor yang sama |
+| 409 | `PROMO_HAS_ORDERS` | Hapus promo yang sudah punya pesanan |
+| 409 | `INVALID_ORDER_STATE` | Order tidak sedang needs_review |
+| 409 | `STOCK_UNAVAILABLE` | Stok tidak cukup saat resolve mark_paid |
+| 409 | `PROMO_UNAVAILABLE` | Kuota/masa berlaku promo tidak tersedia saat resolve mark_paid |
+| 413 | `PAYLOAD_TOO_LARGE` | File upload melebihi 2 MB |
 | 429 | `RATE_LIMITED` | Lewat batas rate limit |
 | 502 | `PAYMENT_PROVIDER_ERROR` | Gagal membuat URL bayar di gateway |
 
 ## Di luar V1
 
-Dashboard penjualan real-time (R10, rilis berikutnya), email e-tiket, refund, transfer tiket, registrasi/reset password, scan offline, waiting room, denah kursi.
+Dashboard penjualan real-time (R10), refund otomatis gateway, transfer tiket, reset password, scan offline, waiting room, denah kursi.

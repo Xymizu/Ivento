@@ -3,6 +3,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'api.dart';
 import 'result_screen.dart';
+import 'theme.dart';
 
 class ScanScreen extends StatefulWidget {
   const ScanScreen({
@@ -49,55 +50,72 @@ class _ScanScreenState extends State<ScanScreen> {
     // Kamera berhenti membaca sampai petugas menutup layar hasil.
     await _controller.stop();
 
-    ScanOutcome outcome;
+    var sessionExpired = false;
     try {
-      outcome = await widget.api.scan(
-        token: widget.token,
-        eventId: widget.event.id,
-        gate: widget.gate,
-        qr: raw,
-      );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      if (e.isAuthError) {
-        final navigator = Navigator.of(context);
-        widget.onSessionExpired('Sesi berakhir, silakan login ulang');
-        navigator.popUntil((route) => route.isFirst);
-        return;
+      ScanOutcome outcome;
+      try {
+        outcome = await widget.api.scan(
+          token: widget.token,
+          eventId: widget.event.id,
+          gate: widget.gate,
+          qr: raw,
+        );
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        if (e.isAuthError) {
+          sessionExpired = true;
+          final navigator = Navigator.of(context);
+          widget.onSessionExpired('Sesi berakhir, silakan login ulang');
+          navigator.popUntil((route) => route.isFirst);
+          return;
+        }
+        outcome = ScanFailed(e.message);
+      } catch (_) {
+        outcome = const ScanFailed('Respons server tidak dikenali');
       }
-      outcome = ScanFailed(e.message);
-    }
-    if (!mounted) return;
+      if (!mounted) return;
 
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => ResultScreen(outcome: outcome)),
-    );
-    if (!mounted) return;
-
-    try {
-      await _controller.start();
-    } catch (_) {
-      // Pesan izin kamera ditampilkan oleh errorBuilder.
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => ResultScreen(outcome: outcome)),
+      );
+    } finally {
+      if (mounted && !sessionExpired) {
+        try {
+          await _controller.start();
+        } catch (_) {
+          // Pesan izin kamera ditampilkan oleh errorBuilder.
+        }
+      }
+      if (mounted) setState(() => _checking = false);
     }
-    if (!mounted) return;
-    setState(() => _checking = false);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: IventoColors.ink,
       appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
+        backgroundColor: IventoColors.ink,
+        foregroundColor: IventoColors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: const Border(),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.event.name, overflow: TextOverflow.ellipsis),
+            Text(
+              widget.event.name,
+              overflow: TextOverflow.ellipsis,
+              style: theme.appBarTheme.titleTextStyle?.copyWith(
+                color: IventoColors.surface,
+              ),
+            ),
             Text(
               'Gate: ${widget.gate}',
-              style: theme.textTheme.bodySmall?.copyWith(color: Colors.white70),
+              style: iventoMono.copyWith(
+                fontSize: 12,
+                color: IventoColors.sky,
+              ),
             ),
           ],
         ),
@@ -115,18 +133,27 @@ class _ScanScreenState extends State<ScanScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(Icons.no_photography_outlined,
-                        color: Colors.white, size: 64),
+                        color: IventoColors.surface, size: 64),
                     const SizedBox(height: 16),
                     const Text(
                       'Kamera tidak bisa dibuka. Periksa izin kamera di pengaturan HP.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white, fontSize: 16),
+                      style: TextStyle(
+                        color: IventoColors.surface,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 20),
                     OutlinedButton(
                       onPressed: () => _controller.start(),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
+                        foregroundColor: IventoColors.ink,
+                        backgroundColor: IventoColors.surface,
+                        side: const BorderSide(
+                          color: IventoColors.ink,
+                          width: iventoLine,
+                        ),
                       ),
                       child: const Text('Coba lagi'),
                     ),
@@ -141,24 +168,54 @@ class _ScanScreenState extends State<ScanScreen> {
                 width: 240,
                 height: 240,
                 decoration: BoxDecoration(
-                  border: Border.all(color: Colors.white, width: 3),
-                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: IventoColors.green2, width: 3),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+            ),
+          ),
+          IgnorePointer(
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 40),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: IventoColors.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: IventoColors.ink,
+                      width: iventoLine,
+                    ),
+                  ),
+                  child: Text(
+                    'Arahkan QR ke dalam kotak',
+                    style: iventoMono.copyWith(fontSize: 12),
+                  ),
                 ),
               ),
             ),
           ),
           if (_checking)
             const ColoredBox(
-              color: Color(0x99000000),
+              color: Color(0xCC1D1D1D),
               child: Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    CircularProgressIndicator(color: Colors.white),
+                    CircularProgressIndicator(color: IventoColors.green2),
                     SizedBox(height: 16),
                     Text(
                       'Memeriksa tiket...',
-                      style: TextStyle(color: Colors.white, fontSize: 16),
+                      style: TextStyle(
+                        color: IventoColors.surface,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ],
                 ),

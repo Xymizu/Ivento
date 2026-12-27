@@ -10,8 +10,33 @@ datasource db {
 enum UserRole {
   admin
   petugas
+  promotor
 
   @@map("user_role")
+}
+
+enum UserStatus {
+  pending
+  approved
+  rejected
+
+  @@map("user_status")
+}
+
+enum EventStatus {
+  draft
+  pending_review
+  approved
+  rejected
+
+  @@map("event_status")
+}
+
+enum DiscountType {
+  percent
+  fixed
+
+  @@map("discount_type")
 }
 
 enum OrderStatus {
@@ -24,57 +49,212 @@ enum OrderStatus {
 }
 
 model User {
-  id           String   @id @default(uuid()) @db.Uuid
-  email        String   @unique
-  passwordHash String   @map("password_hash")
-  role         UserRole
-  scanned      Ticket[] @relation("ScannedBy")
+  id              String       @id @default(uuid()) @db.Uuid
+  email           String       @unique
+  passwordHash    String       @map("password_hash")
+  role            UserRole
+  name            String?
+  organization    String?
+  status          UserStatus   @default(approved)
+  rejectionReason String?      @map("rejection_reason")
+  scanned         Ticket[]     @relation("ScannedBy")
+  events          Event[]      @relation("PromoterEvents")
+  assignments     EventStaff[] @relation("StaffAssignments")
+  promos          PromoCode[]  @relation("PromoterPromos")
 
   @@map("users")
 }
 
-model Event {
-  id         String     @id @default(uuid()) @db.Uuid
-  name       String
-  venue      String
-  startsAt   DateTime   @map("starts_at") @db.Timestamptz(3)
-  posterUrl  String?    @map("poster_url")
-  published  Boolean    @default(false)
-  categories Category[]
+model Buyer {
+  id        String   @id @default(uuid()) @db.Uuid
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  orders    Order[]
 
+  @@map("buyers")
+}
+
+model MagicLinkToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  email     String
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([email, expiresAt])
+  @@map("magic_link_tokens")
+}
+
+model EmailOutbox {
+  id        String    @id @default(uuid()) @db.Uuid
+  to        String
+  subject   String
+  body      String
+  html      String?
+  template  String?
+  orderId   String?   @unique @map("order_id") @db.Uuid
+  order     Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  status    String    @default("queued")
+  attempts  Int       @default(0)
+  error     String?
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  sentAt    DateTime? @map("sent_at") @db.Timestamptz(3)
+
+  @@map("email_outbox")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  actorRole   String?  @map("actor_role")
+  action      String
+  entityType  String?  @map("entity_type")
+  entityId    String?  @map("entity_id")
+  metadata    Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model Event {
+  id              String       @id @default(uuid()) @db.Uuid
+  name            String
+  venue           String
+  startsAt        DateTime     @map("starts_at") @db.Timestamptz(3)
+  posterUrl       String?      @map("poster_url")
+  published       Boolean      @default(false)
+  promoterId      String?      @map("promoter_id") @db.Uuid
+  promoter        User?        @relation("PromoterEvents", fields: [promoterId], references: [id])
+  status          EventStatus  @default(draft)
+  publishedAt     DateTime?    @map("published_at") @db.Timestamptz(3)
+  rejectionReason String?      @map("rejection_reason")
+  description     String?
+  city            String?
+  categoryLabel   String?      @map("category_label")
+  venueAddress    String?      @map("venue_address")
+  mapUrl          String?      @map("map_url")
+  lineup          String?
+  schedule        String?
+  faq             Json?
+  categories      Category[]
+  staff           EventStaff[]
+  promos          PromoCode[]
+
+  @@index([promoterId])
+  @@index([status, published])
+  @@index([city, startsAt])
+  @@index([categoryLabel])
   @@map("events")
 }
 
+model EventStaff {
+  id        String   @id @default(uuid()) @db.Uuid
+  eventId   String   @map("event_id") @db.Uuid
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation("StaffAssignments", fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([eventId, userId])
+  @@index([userId])
+  @@map("event_staff")
+}
+
+model MediaAsset {
+  id         String   @id @default(uuid()) @db.Uuid
+  path       String
+  mime       String
+  size       Int
+  uploadedBy String?  @map("uploaded_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("media_assets")
+}
+
 model Category {
-  id      String  @id @default(uuid()) @db.Uuid
-  eventId String  @map("event_id") @db.Uuid
-  event   Event   @relation(fields: [eventId], references: [id])
-  name    String
-  price   Int
-  quota   Int
-  taken   Int     @default(0)
-  orders  Order[]
+  id          String       @id @default(uuid()) @db.Uuid
+  eventId     String       @map("event_id") @db.Uuid
+  event       Event        @relation(fields: [eventId], references: [id])
+  name        String
+  price       Int
+  quota       Int
+  taken       Int          @default(0)
+  orders      Order[]
+  saleWindows SaleWindow[]
 
   @@index([eventId])
   @@map("categories")
 }
 
 model Order {
-  id          String      @id @default(uuid()) @db.Uuid
-  categoryId  String      @map("category_id") @db.Uuid
-  category    Category    @relation(fields: [categoryId], references: [id])
-  qty         Int
-  total       Int
-  buyerName   String      @map("buyer_name")
-  buyerEmail  String      @map("buyer_email")
-  status      OrderStatus @default(pending)
-  accessToken String      @unique @map("access_token")
-  expiresAt   DateTime    @map("expires_at") @db.Timestamptz(3)
-  paidAt      DateTime?   @map("paid_at") @db.Timestamptz(3)
-  tickets     Ticket[]
+  id           String       @id @default(uuid()) @db.Uuid
+  categoryId   String       @map("category_id") @db.Uuid
+  category     Category     @relation(fields: [categoryId], references: [id])
+  qty          Int
+  total        Int
+  buyerName    String       @map("buyer_name")
+  buyerEmail   String       @map("buyer_email")
+  buyerId      String?      @map("buyer_id") @db.Uuid
+  buyer        Buyer?       @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  status       OrderStatus  @default(pending)
+  accessToken  String       @unique @map("access_token")
+  expiresAt    DateTime     @map("expires_at") @db.Timestamptz(3)
+  paidAt       DateTime?    @map("paid_at") @db.Timestamptz(3)
+  unitPrice    Int?         @map("unit_price")
+  discount     Int          @default(0)
+  promoCodeId  String?      @map("promo_code_id") @db.Uuid
+  promoCode    PromoCode?   @relation(fields: [promoCodeId], references: [id], onDelete: SetNull)
+  saleWindowId String?      @map("sale_window_id") @db.Uuid
+  saleWindow   SaleWindow?  @relation(fields: [saleWindowId], references: [id], onDelete: SetNull)
+  tickets      Ticket[]
+  emailOutbox  EmailOutbox?
 
   @@index([status, expiresAt])
+  @@index([categoryId, status, paidAt])
+  @@index([status, paidAt])
+  @@index([promoCodeId])
+  @@index([saleWindowId])
+  @@index([buyerId])
   @@map("orders")
+}
+
+model SaleWindow {
+  id         String   @id @default(uuid()) @db.Uuid
+  categoryId String   @map("category_id") @db.Uuid
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  name       String
+  startsAt   DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt     DateTime @map("ends_at") @db.Timestamptz(3)
+  price      Int
+  orders     Order[]
+
+  @@index([categoryId, startsAt])
+  @@map("sale_windows")
+}
+
+model PromoCode {
+  id           String       @id @default(uuid()) @db.Uuid
+  promoterId   String       @map("promoter_id") @db.Uuid
+  promoter     User         @relation("PromoterPromos", fields: [promoterId], references: [id], onDelete: Cascade)
+  eventId      String?      @map("event_id") @db.Uuid
+  event        Event?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  code         String
+  discountType DiscountType @map("discount_type")
+  value        Int
+  maxUses      Int?         @map("max_uses")
+  usedCount    Int          @default(0) @map("used_count")
+  startsAt     DateTime?    @map("starts_at") @db.Timestamptz(3)
+  expiresAt    DateTime?    @map("expires_at") @db.Timestamptz(3)
+  active       Boolean      @default(true)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  orders       Order[]
+
+  @@unique([promoterId, code])
+  @@index([promoterId, active])
+  @@map("promo_codes")
 }
 
 model Ticket {
@@ -88,5 +268,6 @@ model Ticket {
   scanner  User?     @relation("ScannedBy", fields: [usedBy], references: [id])
 
   @@unique([orderId, seq])
+  @@index([usedAt])
   @@map("tickets")
 }
