@@ -14,7 +14,7 @@ Aturan untuk coding agent di repo ini.
 ## Perintah
 Berlaku setelah scaffold dibuat (task pertama spec 01). Script npm harus disediakan dengan nama ini.
 - Install: `npm install` dan `cd apps/scanner && flutter pub get`
-- Database: `docker compose up -d db && npm run db:migrate`
+- Database: pastikan PostgreSQL lokal berjalan, lalu `npm run db:migrate`
 - Dev: `npm run dev` (api + web), `cd apps/scanner && flutter run`
 - Verifikasi api/web: `npm run lint && npm run typecheck && npm test && npm run build`
 - Verifikasi scanner: `cd apps/scanner && flutter analyze && flutter test`

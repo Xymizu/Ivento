@@ -27,7 +27,7 @@ function validSignature(
   signatureKey: string,
 ): boolean {
   const expected = createHash('sha512')
-    .update(`${orderId}${statusCode}${grossAmount}${env.MIDTRANS_SERVER_KEY}`)
+    .update(`${orderId}${statusCode}${grossAmount}${env.MIDTRANS_SIGNATURE_KEY}`)
     .digest();
   const given = Buffer.from(signatureKey, 'hex');
   return given.length === expected.length && timingSafeEqual(given, expected);

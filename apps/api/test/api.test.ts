@@ -12,6 +12,7 @@ process.env.TICKET_SIGNING_PRIVATE_KEY = privateKey
   .toString('base64');
 process.env.PAYMENT_MODE = 'mock';
 process.env.MIDTRANS_SERVER_KEY = 'test-server-key';
+process.env.MIDTRANS_SIGNATURE_KEY = 'test-signature-key';
 process.env.RATE_LIMIT_DISABLED = 'true';
 process.env.APP_BASE_URL = 'http://localhost:3000';
 
@@ -45,7 +46,7 @@ async function api(method: string, path: string, body?: unknown, token?: string)
 
 function webhook(orderId: string, gross: string, transactionStatus = 'settlement', fraud = 'accept') {
   const signature_key = createHash('sha512')
-    .update(`${orderId}200${gross}test-server-key`)
+    .update(`${orderId}200${gross}test-signature-key`)
     .digest('hex');
   return {
     order_id: orderId,

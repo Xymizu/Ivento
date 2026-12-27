@@ -11,7 +11,7 @@ Status: usulan, setujui dulu sebelum scaffold.
 | Auth | JWT untuk admin dan petugas; pembeli tanpa akun | Lebih sedikit friksi |
 | Scanner | Flutter + mobile_scanner | Android dulu |
 | Pembayaran | Midtrans Snap sandbox, di balik adapter (ada mode mock) | Load test tidak membebani Midtrans |
-| Hosting/deploy | 1 VPS, Docker Compose, Caddy (HTTPS) | Cukup untuk 500 pengunjung, dibuktikan dengan k6 |
+| Hosting/deploy | 1 VPS, Caddy (HTTPS) | Cukup untuk 500 pengunjung, dibuktikan dengan k6 |
 
 Belum dipakai di V1: Redis, queue, microservices.
 
@@ -66,6 +66,6 @@ Format QR: `base64url(ticket_id.event_id).base64url(tanda tangan Ed25519)`
 
 ## Verifikasi & deploy
 - Verifikasi: lihat `AGENTS.md`
-- Deploy: `git pull`, `docker compose build`, migrasi (setelah disetujui), `docker compose up -d`
+- Deploy: `git pull`, build, migrasi (setelah disetujui), restart proses API dan web
 - Rollback: checkout tag sebelumnya lalu build ulang; migrasi dibuat kompatibel mundur
 - Backup: `pg_dump` harian

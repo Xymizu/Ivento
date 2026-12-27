@@ -54,12 +54,12 @@ docs/            arsitektur, kontrak API, spec fitur, screenshot
 
 ## Menjalankan lokal
 
-Prasyarat: Node.js 22+, PostgreSQL 18 (lewat Docker), JDK + Android SDK untuk build scanner.
+Prasyarat: Node.js 22+, PostgreSQL 18 lokal, JDK + Android SDK untuk build scanner.
 
 ```bash
 npm install
 cp .env.example .env    # isi DATABASE_URL, JWT_SECRET, TICKET_SIGNING_PRIVATE_KEY, dll
-docker compose up -d db && npm run db:migrate && npm run seed
+npm run db:migrate && npm run seed
 npm run dev             # API :3000 dan web :5173
 ```
 
@@ -177,8 +177,7 @@ HP/emulator Android yang bisa menjalankan kamera.
 
 ## Deploy
 
-Belum disiapkan. File Docker/Caddy untuk deploy sudah dihapus; `docker-compose.yml` di root hanya
-untuk PostgreSQL lokal saat development. Saat deploy nanti, `apps/web` perlu di-build
+Belum disiapkan. Saat deploy nanti, `apps/web` perlu di-build
 (`npm run build`) dan disajikan dengan fallback SPA ke `index.html`, request API diteruskan ke
 `apps/api` di port 3000, serta `APP_BASE_URL` diisi URL publik HTTPS.
 
@@ -200,8 +199,8 @@ untuk PostgreSQL lokal saat development. Saat deploy nanti, `apps/web` perlu di-
 
 ## Belum selesai / risiko yang perlu diketahui
 
-- Deploy HTTPS ke VPS belum dijalankan (tidak ada Docker/VPS/domain di mesin ini); file deploy
-  belum disiapkan.
+- Deploy HTTPS ke VPS belum dijalankan (tidak ada VPS/domain di mesin ini); file deploy belum
+  disiapkan.
 - Uji manual dua HP dengan satu tiket dan pembayaran Midtrans sandbox nyata belum dilakukan;
   yang teruji adalah scan paralel di test API (tepat satu `accepted`) dan webhook dengan signature
   buatan.

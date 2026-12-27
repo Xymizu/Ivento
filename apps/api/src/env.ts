@@ -19,6 +19,7 @@ const schema = z.object({
   TICKET_SIGNING_PRIVATE_KEY: z.string().min(1),
   PAYMENT_MODE: z.enum(['mock', 'midtrans']).default('mock'),
   MIDTRANS_SERVER_KEY: z.string().min(1),
+  MIDTRANS_SIGNATURE_KEY: z.string().min(1).optional(),
   RATE_LIMIT_DISABLED: truthy,
   EXPIRY_JOB_INTERVAL_MS: z.coerce.number().int().positive().default(30000),
 });
@@ -34,4 +35,8 @@ if (!parsed.success) {
   throw new Error(`Konfigurasi env belum lengkap/tidak valid: ${fields}. Cek .env (lihat .env.example).`);
 }
 
-export const env = parsed.data;
+// Key verifikasi webhook bisa berbeda dari server key; kalau belum diisi, pakai server key (perilaku lama).
+export const env = {
+  ...parsed.data,
+  MIDTRANS_SIGNATURE_KEY: parsed.data.MIDTRANS_SIGNATURE_KEY ?? parsed.data.MIDTRANS_SERVER_KEY,
+};
