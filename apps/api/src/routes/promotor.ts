@@ -603,11 +603,13 @@ router.get('/promotor/dashboard', async (req, res) => {
   }
 
   const [totals] = await prisma.$queryRaw<
-    { tickets_sold: number; revenue: number }[]
+    { tickets_sold: number; revenue: number; platform_fee: number; promoter_net: number }[]
   >`
     SELECT
       COALESCE(SUM(o.qty), 0)::int AS tickets_sold,
-      COALESCE(SUM(o.total), 0)::int AS revenue
+      COALESCE(SUM(o.total), 0)::int AS revenue,
+      COALESCE(SUM(o.platform_fee), 0)::int AS platform_fee,
+      COALESCE(SUM(o.promoter_net), 0)::int AS promoter_net
     FROM orders o
     JOIN categories c ON c.id = o.category_id
     JOIN events e ON e.id = c.event_id
@@ -615,6 +617,18 @@ router.get('/promotor/dashboard', async (req, res) => {
       AND e.promoter_id = ${promoterId}::uuid
       AND (${eventId}::uuid IS NULL OR e.id = ${eventId}::uuid)
   `;
+  const [payoutTotals] = await prisma.$queryRaw<{ paid_out: number; overall_net: number }[]>`
+    SELECT
+      COALESCE((
+        SELECT SUM(p.amount) FROM promoter_payouts p WHERE p.promoter_id = ${promoterId}::uuid
+      ), 0)::int AS paid_out,
+      COALESCE((
+        SELECT SUM(o.promoter_net)
+        FROM orders o
+        JOIN categories c ON c.id = o.category_id
+        JOIN events e ON e.id = c.event_id
+        WHERE o.status = 'paid' AND e.promoter_id = ${promoterId}::uuid
+      ), 0)::int AS overall_net`;
   const [checkIns] = await prisma.$queryRaw<{ check_ins: number }[]>`
     SELECT COUNT(*)::int AS check_ins
     FROM tickets t
@@ -626,6 +640,10 @@ router.get('/promotor/dashboard', async (req, res) => {
       AND e.promoter_id = ${promoterId}::uuid
       AND (${eventId}::uuid IS NULL OR e.id = ${eventId}::uuid)
   `;
+  const promoter = await prisma.user.findUniqueOrThrow({
+    where: { id: promoterId },
+    select: { commissionBps: true },
+  });
   const daily = await prisma.$queryRaw<
     { date: string; tickets_sold: number; revenue: number }[]
   >`
@@ -646,10 +664,17 @@ router.get('/promotor/dashboard', async (req, res) => {
 
   res.json({
     event_id: eventId,
+    commission_percent: promoter.commissionBps / 100,
     totals: {
       tickets_sold: totals.tickets_sold,
       revenue: totals.revenue,
+      platform_fee: totals.platform_fee,
+      promoter_net: totals.promoter_net,
       check_ins: checkIns.check_ins,
+    },
+    payouts: {
+      paid_out: payoutTotals.paid_out,
+      balance: payoutTotals.overall_net - payoutTotals.paid_out,
     },
     daily,
   });

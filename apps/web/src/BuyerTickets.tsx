@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ApiError, getBuyerOrders, getBuyerToken, setBuyerToken } from './api';
+import { ApiError, getBuyerOrders } from './api';
 import type { BuyerOrder } from './api';
 import { formatters, useLanguage } from './i18n';
 import { TicketQr } from './OrderStatus';
@@ -7,22 +7,20 @@ import { TicketQr } from './OrderStatus';
 export function BuyerTickets() {
   const { lang, t } = useLanguage();
   const fmt = formatters[lang];
-  const token = getBuyerToken();
   const [orders, setOrders] = useState<BuyerOrder[] | null>(null);
   const [error, setError] = useState('');
+  const [needLogin, setNeedLogin] = useState(false);
 
   useEffect(() => {
-    if (!token) return;
     let cancelled = false;
-    getBuyerOrders(token)
+    getBuyerOrders()
       .then((data) => {
         if (!cancelled) setOrders(data);
       })
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
-          setBuyerToken(null);
-          setError(t.myTicketsSessionEnded);
+          setNeedLogin(true);
           return;
         }
         setError(err instanceof Error ? err.message : t.myTicketsLoadError);
@@ -30,9 +28,9 @@ export function BuyerTickets() {
     return () => {
       cancelled = true;
     };
-  }, [token, t]);
+  }, [t]);
 
-  if (!token) {
+  if (needLogin) {
     return (
       <section className="panel narrow-panel">
         <h1>{t.navTickets}</h1>

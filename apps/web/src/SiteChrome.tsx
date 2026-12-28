@@ -4,16 +4,25 @@ import { useLanguage } from './i18n';
 
 type SiteHeaderProps = {
   ctaHref?: string;
+  hideNav?: boolean;
 };
 
-export function SiteHeader({ ctaHref = '/#events' }: SiteHeaderProps) {
+function isPromoterArea() {
+  const path = window.location.pathname;
+  return path.startsWith('/promotor') || path.startsWith('/admin');
+}
+
+export function SiteHeader({ ctaHref = '/#events', hideNav = false }: SiteHeaderProps) {
   const [open, setOpen] = useState(false);
   const { lang, setLang, t } = useLanguage();
-  const navLinks = [
-    { href: '/#events', label: t.navEvents },
-    { href: '/buyer/tickets', label: t.navTickets },
-    { href: '/login', label: t.navLogin },
-  ];
+  const promoterArea = isPromoterArea();
+  const navLinks = promoterArea
+    ? [{ href: '/#events', label: t.navEvents }]
+    : [
+        { href: '/#events', label: t.navEvents },
+        { href: '/buyer/tickets', label: t.navTickets },
+        { href: '/login', label: t.navLogin },
+      ];
 
   useEffect(() => {
     if (!open) return;
@@ -30,9 +39,11 @@ export function SiteHeader({ ctaHref = '/#events' }: SiteHeaderProps) {
         <a className="site-brand" href="/" aria-label={t.brandAria}>
           Ivento<span aria-hidden="true">.</span>
         </a>
-        <a className="nav-cta-mobile" href={ctaHref} onClick={() => setOpen(false)}>
-          {t.buyTickets}
-        </a>
+        {!promoterArea && (
+          <a className="nav-cta-mobile" href={ctaHref} onClick={() => setOpen(false)}>
+            {t.buyTickets}
+          </a>
+        )}
         <button
           type="button"
           className="nav-toggle"
@@ -44,11 +55,12 @@ export function SiteHeader({ ctaHref = '/#events' }: SiteHeaderProps) {
           <span className="nav-toggle-bars" aria-hidden="true" />
         </button>
         <nav id="site-nav" className={open ? 'site-nav open' : 'site-nav'} aria-label={t.navAria}>
-          {navLinks.map((link) => (
-            <a key={link.href} href={link.href} onClick={() => setOpen(false)}>
-              {link.label}
-            </a>
-          ))}
+          {!hideNav &&
+            navLinks.map((link) => (
+              <a key={link.href} href={link.href} onClick={() => setOpen(false)}>
+                {link.label}
+              </a>
+            ))}
           <div className="lang-switch" role="group" aria-label={t.langLabel}>
             <button
               type="button"
@@ -71,9 +83,11 @@ export function SiteHeader({ ctaHref = '/#events' }: SiteHeaderProps) {
               EN
             </button>
           </div>
-          <a className="nav-cta" href={ctaHref} onClick={() => setOpen(false)}>
-            {t.buyTickets}
-          </a>
+          {!promoterArea && (
+            <a className="nav-cta" href={ctaHref} onClick={() => setOpen(false)}>
+              {t.buyTickets}
+            </a>
+          )}
         </nav>
       </div>
     </header>
@@ -139,6 +153,7 @@ export function DashboardLayout<K extends string>({
 
 export function SiteFooter() {
   const { t } = useLanguage();
+  const promoterArea = isPromoterArea();
   return (
     <footer className="site-footer">
       <div className="footer-inner">
@@ -147,11 +162,76 @@ export function SiteFooter() {
           <p className="footer-statement">{t.footerStatement}</p>
         </div>
         <nav className="footer-nav" aria-label={t.footerAria}>
-          <a href="/">{t.footerEvents}</a>
-          <a href="/buyer/login">{t.footerLogin}</a>
-          <a href="/buyer/tickets">{t.footerTickets}</a>
-          <a href="/promotor">{t.footerPromotor}</a>
-          <a href="/promotor/register">{t.footerRegister}</a>
+          {!promoterArea && (
+            <div className="footer-group">
+              <p className="footer-group-label">{t.footerBuyerGroup}</p>
+              <a href="/">{t.footerEvents}</a>
+              <a href="/buyer/tickets">{t.footerTickets}</a>
+              <a href="/buyer/login">{t.footerLogin}</a>
+            </div>
+          )}
+          <div className="footer-group">
+            <p className="footer-group-label">{t.footerPromotorGroup}</p>
+            <a href="/promotor">{t.footerPromotor}</a>
+            <a href="/promotor/register">{t.footerRegister}</a>
+          </div>
+          <div className="footer-group">
+            <p className="footer-group-label">{t.footerContactGroup}</p>
+            <div className="footer-social">
+              <a
+                className="social-link"
+                href="https://wa.me/6281234567890"
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t.footerWhatsapp}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.7-4.2A8.5 8.5 0 1 1 20.5 11.5Z" />
+                  <path
+                    d="M9.2 8.6c.3-.1.6 0 .8.3l.7 1.2c.1.3.1.6-.1.8l-.5.6c.5 1 1.3 1.8 2.3 2.3l.6-.5c.2-.2.6-.2.8-.1l1.2.7c.3.2.4.5.3.8l-.4 1c-.1.3-.4.5-.7.5-3.1 0-6.4-3.3-6.4-6.4 0-.4.2-.7.5-.8Z"
+                    fill="currentColor"
+                    stroke="none"
+                  />
+                </svg>
+              </a>
+              <a
+                className="social-link"
+                href="https://instagram.com/ivento.id"
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t.footerInstagram}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="5" />
+                  <circle cx="12" cy="12" r="4" />
+                  <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+                </svg>
+              </a>
+              <a
+                className="social-link"
+                href="https://tiktok.com/@ivento.id"
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t.footerTiktok}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M14 3v10.5a3.5 3.5 0 1 1-3-3.46" />
+                  <path d="M14 3c.6 2.3 2.2 3.8 4.5 4.1" />
+                </svg>
+              </a>
+              <a
+                className="social-link"
+                href="https://x.com/ivento_id"
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t.footerX}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 4l16 16M20 4L4 20" />
+                </svg>
+              </a>
+            </div>
+          </div>
         </nav>
       </div>
       <a className="footer-wordmark" href="#top" aria-label={t.footerTopAria}>

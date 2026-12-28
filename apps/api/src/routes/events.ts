@@ -22,6 +22,7 @@ type EventRow = {
   venue: string;
   startsAt: Date;
   posterUrl: string | null;
+  promoter: { contactWa: string | null } | null;
   categories: CategoryRow[];
 } & Parameters<typeof toDetailFields>[0];
 
@@ -32,6 +33,7 @@ function toPublicEvent(event: EventRow) {
     venue: event.venue,
     starts_at: event.startsAt.toISOString(),
     poster_url: event.posterUrl,
+    contact_whatsapp: event.promoter?.contactWa ?? null,
     ...toDetailFields(event),
     categories: event.categories.map((c) => ({
       id: c.id,
@@ -95,7 +97,10 @@ router.get('/events', limiter(1200), async (req, res) => {
   const [events, meta] = await Promise.all([
     prisma.event.findMany({
       where,
-      include: { categories: { include: { saleWindows: { orderBy: { startsAt: 'asc' } } } } },
+      include: {
+        promoter: { select: { contactWa: true } },
+        categories: { include: { saleWindows: { orderBy: { startsAt: 'asc' } } } },
+      },
       orderBy: { startsAt: 'asc' },
     }),
     prisma.event.findMany({
@@ -121,10 +126,43 @@ router.get('/events/:id', limiter(1200), async (req, res) => {
   if (!id.success) throw new AppError(404, 'NOT_FOUND', 'Event tidak ditemukan');
   const event = await prisma.event.findFirst({
     where: { id: id.data, ...publicWhere },
-    include: { categories: { include: { saleWindows: { orderBy: { startsAt: 'asc' } } } } },
+    include: {
+      promoter: { select: { contactWa: true } },
+      categories: { include: { saleWindows: { orderBy: { startsAt: 'asc' } } } },
+    },
   });
   if (!event) throw new AppError(404, 'NOT_FOUND', 'Event tidak ditemukan');
   res.json({ ...toPublicEvent(event), server_time: new Date().toISOString() });
+});
+
+const notificationSchema = z.object({
+  email: z.string().trim().toLowerCase().pipe(z.email()),
+});
+
+router.post('/events/:id/notification', limiter(30), async (req, res) => {
+  const id = z.uuid().safeParse(req.params.id);
+  if (!id.success) throw new AppError(404, 'NOT_FOUND', 'Event tidak ditemukan');
+  const body = parse(notificationSchema, req.body);
+  const event = await prisma.event.findFirst({
+    where: { id: id.data, ...publicWhere },
+    include: { categories: { include: { saleWindows: true } } },
+  });
+  if (!event) throw new AppError(404, 'NOT_FOUND', 'Event tidak ditemukan');
+  const now = Date.now();
+  const windows = event.categories.flatMap((c) => c.saleWindows);
+  const onSale = windows.some(
+    (w) => w.startsAt.getTime() <= now && now < w.endsAt.getTime(),
+  );
+  const upcoming = windows.some((w) => w.startsAt.getTime() > now);
+  if (onSale || !upcoming) {
+    throw new AppError(409, 'NOT_ON_SALE', 'Penjualan event sudah dibuka atau belum dijadwalkan');
+  }
+  await prisma.eventNotification.upsert({
+    where: { eventId_email: { eventId: event.id, email: body.email } },
+    update: {},
+    create: { eventId: event.id, email: body.email },
+  });
+  res.status(201).json({ ok: true });
 });
 
 export default router;

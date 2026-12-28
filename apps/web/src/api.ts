@@ -6,28 +6,6 @@ function isEnglish() {
   }
 }
 
-const TOKEN_KEY = 'ivento_admin_token';
-const BUYER_TOKEN_KEY = 'ivento_buyer_token';
-const PROMOTOR_TOKEN_KEY = 'ivento_promotor_token';
-
-export const getToken = () => localStorage.getItem(TOKEN_KEY);
-export const setToken = (token: string | null) => {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
-};
-
-export const getPromotorToken = () => localStorage.getItem(PROMOTOR_TOKEN_KEY);
-export const setPromotorToken = (token: string | null) => {
-  if (token) localStorage.setItem(PROMOTOR_TOKEN_KEY, token);
-  else localStorage.removeItem(PROMOTOR_TOKEN_KEY);
-};
-
-export const getBuyerToken = () => localStorage.getItem(BUYER_TOKEN_KEY);
-export const setBuyerToken = (token: string | null) => {
-  if (token) localStorage.setItem(BUYER_TOKEN_KEY, token);
-  else localStorage.removeItem(BUYER_TOKEN_KEY);
-};
-
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -39,13 +17,13 @@ export class ApiError extends Error {
 
 const langHeader = () => ({ 'Accept-Language': isEnglish() ? 'en' : 'id' });
 
-async function request<T>(method: string, path: string, body?: unknown, token?: string | null) {
+async function request<T>(method: string, path: string, body?: unknown, _token?: string | null) {
   const res = await fetch(path, {
     method,
+    credentials: 'include',
     headers: {
       ...langHeader(),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
@@ -203,6 +181,7 @@ export type PublicEvent = EventDetails & {
   venue: string;
   starts_at: string;
   poster_url: string | null;
+  contact_whatsapp: string | null;
   server_time?: string;
   categories: PublicCategory[];
 };
@@ -246,7 +225,6 @@ export function createOrder(input: {
     'POST',
     '/orders',
     input,
-    getBuyerToken(),
   );
 }
 
@@ -262,7 +240,7 @@ export type BuyerOrder = {
   tickets: { id: string; seq: number; qr: string }[];
 };
 
-export async function getBuyerOrders(token: string) {
+export async function getBuyerOrders(token?: string) {
   const data = await request<{ orders: BuyerOrder[] }>('GET', '/buyer/orders', undefined, token);
   return data.orders;
 }
@@ -288,19 +266,37 @@ export async function listPublicEvents(filters: PublicEventFilters = {}) {
 export const getPublicEvent = (id: string) =>
   request<PublicEvent>('GET', `/events/${encodeURIComponent(id)}`);
 
+export const setEventNotification = (id: string, email: string) =>
+  request<{ ok: true }>('POST', `/events/${encodeURIComponent(id)}/notification`, { email });
+
 export type Role = 'admin' | 'petugas' | 'promotor' | 'buyer';
 
 export function login(email: string, password: string) {
   return request<{ token: string; role: Role }>('POST', '/auth/login', { email, password });
 }
 
+export type Me = {
+  role: Role;
+  id: string;
+  email: string;
+  name: string | null;
+  organization?: string | null;
+  contact_wa?: string | null;
+  status?: 'pending' | 'approved' | 'rejected';
+};
+
+export function getMe() {
+  return request<Me>('GET', '/auth/me');
+}
+
+export function logout() {
+  return request<void>('POST', '/auth/logout');
+}
+
 export function tokenRole(token: string): Role | null {
-  try {
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return typeof payload.role === 'string' ? (payload.role as Role) : null;
-  } catch {
-    return null;
-  }
+  return token === 'admin' || token === 'petugas' || token === 'promotor' || token === 'buyer'
+    ? token
+    : null;
 }
 
 export async function listEvents(token: string, status?: EventStatus) {
@@ -379,10 +375,11 @@ export const updatePromotorEvent = (
 export const submitPromotorEvent = (token: string, id: string) =>
   request<PromotorEvent>('POST', `/promotor/events/${id}/submit`, undefined, token);
 
-export async function uploadPoster(token: string, file: File) {
+export async function uploadPoster(_token: string, file: File) {
   const res = await fetch('/promotor/upload/poster', {
     method: 'POST',
-    headers: { ...langHeader(), Authorization: `Bearer ${token}`, 'Content-Type': file.type },
+    credentials: 'include',
+    headers: { ...langHeader(), 'Content-Type': file.type },
     body: file,
   });
   const data = await res.json().catch(() => null);
@@ -459,7 +456,15 @@ export const deletePromo = (token: string, id: string) =>
 
 export type PromotorDashboard = {
   event_id: string | null;
-  totals: { tickets_sold: number; revenue: number; check_ins: number };
+  commission_percent: number;
+  totals: {
+    tickets_sold: number;
+    revenue: number;
+    platform_fee: number;
+    promoter_net: number;
+    check_ins: number;
+  };
+  payouts: { paid_out: number; balance: number };
   daily: { date: string; tickets_sold: number; revenue: number }[];
 };
 
@@ -468,9 +473,10 @@ export function getPromotorDashboard(token: string, eventId?: string) {
   return request<PromotorDashboard>('GET', `/promotor/dashboard${query}`, undefined, token);
 }
 
-export async function downloadParticipantsCsv(token: string, eventId: string) {
+export async function downloadParticipantsCsv(_token: string, eventId: string) {
   const res = await fetch(`/promotor/events/${encodeURIComponent(eventId)}/participants.csv`, {
-    headers: { ...langHeader(), Authorization: `Bearer ${token}` },
+    credentials: 'include',
+    headers: { ...langHeader() },
   });
   if (!res.ok) {
     const data = await res.json().catch(() => null);
@@ -568,6 +574,20 @@ export type Promoter = {
   organization: string | null;
   status: 'pending' | 'approved' | 'rejected';
   rejection_reason: string | null;
+  commission_percent: number;
+  gross_revenue: number;
+  platform_fee: number;
+  net_revenue: number;
+  paid_out: number;
+  balance: number;
+};
+
+export type PromoterPayout = {
+  id: string;
+  amount: number;
+  note: string | null;
+  created_at: string;
+  created_by_email?: string;
 };
 
 export async function listPromoters(token: string) {
@@ -580,6 +600,32 @@ export const approvePromoter = (token: string, id: string) =>
 
 export const rejectPromoter = (token: string, id: string, reason: string) =>
   request<Promoter>('POST', `/admin/promoters/${id}/reject`, { reason }, token);
+
+export const updatePromoterCommission = (token: string, id: string, commissionPercent: number) =>
+  request<Promoter>(
+    'PATCH',
+    `/admin/promoters/${id}/commission`,
+    { commission_percent: commissionPercent },
+    token,
+  );
+
+export const createPromoterPayout = (token: string, id: string, amount: number, note?: string) =>
+  request<{ payout: PromoterPayout; promoter: Promoter }>(
+    'POST',
+    `/admin/promoters/${id}/payouts`,
+    { amount, note },
+    token,
+  );
+
+export async function listPromoterPayouts(token: string, id: string) {
+  const data = await request<{ payouts: PromoterPayout[] }>(
+    'GET',
+    `/admin/promoters/${id}/payouts`,
+    undefined,
+    token,
+  );
+  return data.payouts;
+}
 
 export type AdminUser = {
   id: string;
@@ -616,6 +662,7 @@ export const rejectAdminUser = (token: string, id: string, reason: string) =>
 export const registerPromotor = (input: {
   name: string;
   organization: string;
+  contact_wa: string;
   email: string;
   password: string;
 }) => request<{ status: string }>('POST', '/auth/register/promotor', input);

@@ -144,7 +144,10 @@ after(async () => {
     where: { OR: [{ actorUserId: { in: userIds } }, { entityId: { in: eventIds } }] },
   });
   await prisma.buyer.deleteMany({ where: { email: { in: emails } } });
-  await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+  await prisma.verification.deleteMany({ where: { value: { in: emails } } });
+  await prisma.user.deleteMany({
+    where: { OR: [{ id: { in: userIds } }, { email: { in: emails } }] },
+  });
   await prisma.$disconnect();
 });
 
@@ -262,7 +265,7 @@ test('Tiket Saya: klaim via magic link, otorisasi antar pembeli, guest tetap bis
   assert.equal(unauthorized.status, 401);
 
   const tokenA = await buyerTokenFor(emailA);
-  const buyerA = await prisma.buyer.findUniqueOrThrow({ where: { email: emailA } });
+  const buyerA = await prisma.user.findUniqueOrThrow({ where: { email: emailA } });
   const listA = await api('GET', '/buyer/orders', undefined, tokenA);
   assert.equal(listA.status, 200);
   assert.equal(listA.body.orders.length, 1);

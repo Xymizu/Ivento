@@ -22,6 +22,9 @@ Semua pembayaran hanya sandbox. Tidak ada uang sungguhan, refund, atau transfer 
 | [10](docs/specs/2026-12-27-10-email-tiket.md) | E-tiket email ber-QR & halaman "Tiket Saya" | Selesai |
 | [11](docs/specs/2026-12-27-11-dashboard-promotor.md) | Dashboard penjualan promotor & export CSV peserta | Selesai |
 | [12](docs/specs/2026-12-27-12-admin-operasional.md) | Tindak lanjut `needs_review` admin & audit log lengkap | Selesai |
+| [13](docs/specs/2026-12-28-13-notifikasi-penjualan.md) | Tombol "Set notification" & email pengingat saat penjualan dibuka | Selesai |
+| [14](docs/specs/2026-12-28-14-kontak-cs-promotor.md) | Kontak CS WhatsApp promotor di registrasi & detail event | Selesai |
+| [15](docs/specs/2026-12-28-15-komisi-pencairan.md) | Komisi platform per order, pencairan manual, dashboard penghasilan promotor | Selesai |
 | Deploy | Deploy publik | Belum disiapkan |
 
 Rencana fitur V2 ada di [`PRD.md`](PRD.md) requirement R11-R25 dan [`plan.md`](plan.md). Fase 1-7 sudah jalan: login opsional pembeli via magic link (outbox dev), pendaftaran promotor + approval admin, event milik promotor (draft, upload poster ke disk lokal, ajukan publish, approval/reject admin), penugasan petugas per event, pencarian/filter event, detail lengkap (deskripsi, lineup, jadwal, venue/peta, FAQ, share), hitung mundur berbasis waktu server, jadwal penjualan per kategori dengan harga per tahap, kode promo (percent/fixed, kuota, masa berlaku; kuota kembali saat order kedaluwarsa), e-tiket email ber-QR (outbox dev + retry; gagal kirim tidak membatalkan tiket), halaman "Tiket Saya" dengan klaim order guest lewat email terverifikasi, dashboard penjualan promotor (tiket terjual, pendapatan, grafik harian WIB, check-in) dengan export CSV peserta yang aman dari formula injection, tindak lanjut order `needs_review` oleh admin (`mark_paid`/`cancel` dengan alasan tercatat), dan audit log lengkap dengan filter aktor/aksi/tanggal. Halaman: `/buyer/login`, `/buyer/tickets`, `/promotor`, `/promotor/register`, `/admin`, dan scanner hanya menampilkan event yang ditugaskan ke petugas. Poster tersimpan di `apps/api/uploads/` (bisa diubah lewat `UPLOAD_DIR`).
@@ -42,7 +45,7 @@ flowchart LR
 - **`apps/web`**: React + Vite + TypeScript. Halaman publik (`/`, `/events/:id`, `/orders/:token`,
   `/mock-pay/:orderId`), login pembeli (`/buyer/login`), tiket pembeli (`/buyer/tickets`), dashboard promotor (`/promotor`), dan
   dashboard admin (`/admin`).
-- **`apps/api`**: Express + Zod + Prisma + PostgreSQL. Harga dan total dihitung di server. Stok dan
+- **`apps/api`**: Express + Zod + Prisma + PostgreSQL + Better Auth (session cookie httpOnly di web, bearer token untuk scanner). Harga dan total dihitung di server. Stok dan
   status tiket hanya diubah lewat `UPDATE ... WHERE` bersyarat.
 - **`apps/scanner`**: Flutter Android. Login petugas, pilih event, isi gate, scan QR, layar hasil
   penuh warna (hijau "Masuk", merah "Sudah dipakai" dengan jam & gate, merah "Tidak valid", merah
@@ -68,7 +71,7 @@ Prasyarat: Node.js 22+, PostgreSQL 18 lokal, JDK + Android SDK untuk build scann
 
 ```bash
 npm install
-cp .env.example .env    # isi DATABASE_URL, JWT_SECRET, TICKET_SIGNING_PRIVATE_KEY, dll
+cp .env.example .env    # isi DATABASE_URL, JWT_SECRET (secret Better Auth), TICKET_SIGNING_PRIVATE_KEY, dll
 npm run db:migrate && npm run seed
 npm run seed:demo       # opsional: 4 event dummy + poster SVG (ditandai [DUMMY])
 npm run dev             # API :3000 dan web :5173

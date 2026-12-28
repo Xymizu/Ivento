@@ -78,6 +78,7 @@ async function createOrderRow(input: {
       categoryId: input.categoryId,
       qty: input.qty,
       total: input.total,
+      promoterNet: input.total,
       buyerName: input.buyerName,
       buyerEmail: input.buyerEmail,
       status: input.status,
@@ -267,7 +268,14 @@ test('dashboard: total, harian WIB, filter event, IDOR, dan otorisasi', async ()
   const all = await api('GET', '/promotor/dashboard', undefined, promoterAToken);
   assert.equal(all.status, 200);
   assert.equal(all.body.event_id, null);
-  assert.deepEqual(all.body.totals, { tickets_sold: 4, revenue: 380000, check_ins: 2 });
+  assert.deepEqual(all.body.totals, {
+    tickets_sold: 4,
+    revenue: 380000,
+    platform_fee: 0,
+    promoter_net: 380000,
+    check_ins: 2,
+  });
+  assert.deepEqual(all.body.payouts, { paid_out: 0, balance: 380000 });
   assert.deepEqual(all.body.daily, [
     { date: '2027-06-02', tickets_sold: 3, revenue: 280000 },
     { date: '2027-06-03', tickets_sold: 1, revenue: 100000 },
@@ -281,7 +289,14 @@ test('dashboard: total, harian WIB, filter event, IDOR, dan otorisasi', async ()
   );
   assert.equal(filtered.status, 200);
   assert.equal(filtered.body.event_id, eventAId);
-  assert.deepEqual(filtered.body.totals, { tickets_sold: 4, revenue: 380000, check_ins: 2 });
+  assert.deepEqual(filtered.body.totals, {
+    tickets_sold: 4,
+    revenue: 380000,
+    platform_fee: 0,
+    promoter_net: 380000,
+    check_ins: 2,
+  });
+  assert.deepEqual(filtered.body.payouts, { paid_out: 0, balance: 380000 });
 
   const emptyParam = await api(
     'GET',
@@ -291,7 +306,13 @@ test('dashboard: total, harian WIB, filter event, IDOR, dan otorisasi', async ()
   );
   assert.equal(emptyParam.status, 200);
   assert.equal(emptyParam.body.event_id, null);
-  assert.deepEqual(emptyParam.body.totals, { tickets_sold: 4, revenue: 380000, check_ins: 2 });
+  assert.deepEqual(emptyParam.body.totals, {
+    tickets_sold: 4,
+    revenue: 380000,
+    platform_fee: 0,
+    promoter_net: 380000,
+    check_ins: 2,
+  });
 
   const foreign = await api(
     'GET',
@@ -308,7 +329,14 @@ test('dashboard: total, harian WIB, filter event, IDOR, dan otorisasi', async ()
 
   const b = await api('GET', '/promotor/dashboard', undefined, promoterBToken);
   assert.equal(b.status, 200);
-  assert.deepEqual(b.body.totals, { tickets_sold: 5, revenue: 500000, check_ins: 1 });
+  assert.deepEqual(b.body.totals, {
+    tickets_sold: 5,
+    revenue: 500000,
+    platform_fee: 0,
+    promoter_net: 500000,
+    check_ins: 1,
+  });
+  assert.deepEqual(b.body.payouts, { paid_out: 0, balance: 500000 });
   assert.deepEqual(b.body.daily, [
     { date: '2027-06-02', tickets_sold: 5, revenue: 500000 },
   ]);

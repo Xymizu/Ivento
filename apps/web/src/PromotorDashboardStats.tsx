@@ -57,6 +57,9 @@ export function PromotorDashboardStats({
   }
 
   const maxRevenue = Math.max(1, ...(data?.daily ?? []).map((d) => d.revenue));
+  const scopedEvents = eventId ? events.filter((event) => event.id === eventId) : events;
+  const prices = scopedEvents.flatMap((event) => event.categories.map((category) => category.price));
+  const hasLowPrice = prices.some((price) => price > 0 && price < 30000);
 
   return (
     <section aria-labelledby="promotor-dashboard-title" className="section">
@@ -92,6 +95,10 @@ export function PromotorDashboardStats({
         ) : (
           data && (
             <>
+              <div className={hasLowPrice ? 'notice warning' : 'notice'}>
+                <p className="meta">{t.commissionInfo(data.commission_percent)}</p>
+                {hasLowPrice && <p>{t.lowTicketHint}</p>}
+              </div>
               <div className="stat-grid">
                 <div className="stat-card">
                   <span className="meta">{t.ticketsSold}</span>
@@ -102,10 +109,27 @@ export function PromotorDashboardStats({
                   <strong>{fmt.price(data.totals.revenue)}</strong>
                 </div>
                 <div className="stat-card">
+                  <span className="meta">{t.platformFee}</span>
+                  <strong>{fmt.price(data.totals.platform_fee)}</strong>
+                </div>
+                <div className="stat-card">
+                  <span className="meta">{t.netRevenue}</span>
+                  <strong>{fmt.price(data.totals.promoter_net)}</strong>
+                </div>
+                <div className="stat-card">
+                  <span className="meta">{t.paidOut}</span>
+                  <strong>{fmt.price(data.payouts.paid_out)}</strong>
+                </div>
+                <div className="stat-card">
+                  <span className="meta">{t.balanceLabel}</span>
+                  <strong>{fmt.price(data.payouts.balance)}</strong>
+                </div>
+                <div className="stat-card">
                   <span className="meta">{t.checkInsLabel}</span>
                   <strong>{data.totals.check_ins}</strong>
                 </div>
               </div>
+              <p className="meta">{t.balanceAllEventsNote}</p>
 
               <h3>{t.dailyRevenue}</h3>
               {data.daily.length === 0 ? (

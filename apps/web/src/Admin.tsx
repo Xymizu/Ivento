@@ -7,14 +7,17 @@ import {
   approvePromoter,
   createAdminUser,
   createEvent,
+  createPromoterPayout,
   listAdminUsers,
   listEvents,
+  listPromoterPayouts,
   listPromoters,
   rejectAdminUser,
   rejectEvent,
   rejectPromoter,
+  updatePromoterCommission,
 } from './api';
-import type { AdminEvent, AdminUser, Promoter } from './api';
+import type { AdminEvent, AdminUser, Promoter, PromoterPayout } from './api';
 import { AdminAuditLog } from './AdminAuditLog';
 import { AdminNeedsReview } from './AdminNeedsReview';
 import { EventCard } from './EventCard';
@@ -23,7 +26,7 @@ import { formatters, useLanguage } from './i18n';
 import type { Copy } from './i18n';
 
 type Props = { token: string; onLogout: () => void };
-type AdminTab = 'event' | 'promotor' | 'users' | 'antrean' | 'audit';
+type AdminTab = 'event' | 'promotor' | 'earnings' | 'users' | 'antrean' | 'audit';
 
 function eventState(event: AdminEvent, t: Copy) {
   const label =
@@ -62,6 +65,7 @@ export function Admin({ token, onLogout }: Props) {
   const adminTabs: { key: AdminTab; label: string }[] = [
     { key: 'event', label: t.tabEvent },
     { key: 'promotor', label: t.tabPromotor },
+    { key: 'earnings', label: t.tabEarnings },
     { key: 'users', label: t.tabUsers },
     { key: 'antrean', label: t.tabQueue },
     { key: 'audit', label: t.tabAudit },
@@ -173,6 +177,10 @@ export function Admin({ token, onLogout }: Props) {
 
       {tab === 'promotor' && (
         <PromoterApprovals token={token} describeError={describeError} />
+      )}
+
+      {tab === 'earnings' && (
+        <AdminEarnings token={token} describeError={describeError} />
       )}
 
       {tab === 'users' && <AdminUsers token={token} describeError={describeError} />}
@@ -294,6 +302,116 @@ function RejectReasonForm({
   );
 }
 
+function AdminEarnings({
+  token,
+  describeError,
+}: {
+  token: string;
+  describeError: (err: unknown, fallback: string) => string;
+}) {
+  const { lang, t } = useLanguage();
+  const fmt = formatters[lang];
+  const [promoters, setPromoters] = useState<Promoter[] | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    listPromoters(token)
+      .then((list) => {
+        if (!cancelled) setPromoters(list);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(describeError(err, t.loadPromotersError));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, describeError, t]);
+
+  const totals = (promoters ?? []).reduce(
+    (acc, p) => ({
+      gross: acc.gross + p.gross_revenue,
+      fee: acc.fee + p.platform_fee,
+      net: acc.net + p.net_revenue,
+      paidOut: acc.paidOut + p.paid_out,
+      balance: acc.balance + p.balance,
+    }),
+    { gross: 0, fee: 0, net: 0, paidOut: 0, balance: 0 },
+  );
+
+  return (
+    <section aria-labelledby="earnings-title" className="section">
+      <h2 id="earnings-title">{t.earningsTitle}</h2>
+      <p className="meta">{t.earningsHint}</p>
+      {error ? (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      ) : promoters === null ? (
+        <p role="status">{t.loadingPromoters}</p>
+      ) : promoters.length === 0 ? (
+        <p className="empty">{t.noPromoterRegistrations}</p>
+      ) : (
+        <>
+          <div className="stat-grid">
+            <div className="stat-card">
+              <span className="meta">{t.totalGrossLabel}</span>
+              <strong>{fmt.price(totals.gross)}</strong>
+            </div>
+            <div className="stat-card">
+              <span className="meta">{t.totalFeeLabel}</span>
+              <strong>{fmt.price(totals.fee)}</strong>
+            </div>
+            <div className="stat-card">
+              <span className="meta">{t.totalNetLabel}</span>
+              <strong>{fmt.price(totals.net)}</strong>
+            </div>
+            <div className="stat-card">
+              <span className="meta">{t.totalPaidOutLabel}</span>
+              <strong>{fmt.price(totals.paidOut)}</strong>
+            </div>
+            <div className="stat-card">
+              <span className="meta">{t.totalBalanceLabel}</span>
+              <strong>{fmt.price(totals.balance)}</strong>
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">{t.colPromotor}</th>
+                  <th scope="col">{t.commissionShort}</th>
+                  <th scope="col">{t.revenuePaid}</th>
+                  <th scope="col">{t.platformFee}</th>
+                  <th scope="col">{t.netRevenue}</th>
+                  <th scope="col">{t.paidOut}</th>
+                  <th scope="col">{t.promoterBalanceLabel}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {promoters.map((p) => (
+                  <tr key={p.id}>
+                    <td>
+                      <strong>{p.name ?? p.email}</strong>
+                      <div className="meta">{p.organization ?? p.email}</div>
+                    </td>
+                    <td>{p.commission_percent}%</td>
+                    <td>{fmt.price(p.gross_revenue)}</td>
+                    <td>{fmt.price(p.platform_fee)}</td>
+                    <td>{fmt.price(p.net_revenue)}</td>
+                    <td>{fmt.price(p.paid_out)}</td>
+                    <td>{fmt.price(p.balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function PromoterApprovals({
   token,
   describeError,
@@ -338,6 +456,31 @@ function PromoterApprovals({
     }
   }
 
+  const groups =
+    promoters === null
+      ? []
+      : [
+          {
+            key: 'pending',
+            title: t.promoterPendingGroup(
+              promoters.filter((promoter) => promoter.status === 'pending').length,
+            ),
+            items: promoters.filter((promoter) => promoter.status === 'pending'),
+          },
+          {
+            key: 'approved',
+            title: t.promoterActiveGroup(
+              promoters.filter((promoter) => promoter.status === 'approved').length,
+            ),
+            items: promoters.filter((promoter) => promoter.status === 'approved'),
+          },
+          {
+            key: 'rejected',
+            title: t.promoterRejectedGroup,
+            items: promoters.filter((promoter) => promoter.status === 'rejected'),
+          },
+        ].filter((group) => group.items.length > 0);
+
   return (
     <section aria-labelledby="promoters-title" className="section">
       <h2 id="promoters-title">{t.rolePromoter}</h2>
@@ -351,67 +494,270 @@ function PromoterApprovals({
       ) : promoters.length === 0 ? (
         <p className="empty">{t.noPromoterRegistrations}</p>
       ) : (
-        <div className="event-list">
-          {promoters.map((promoter) => (
-            <article key={promoter.id} className="panel promoter-row">
-              <div>
-                <strong>{promoter.name ?? promoter.email}</strong>
-                <p className="meta">
-                  {promoter.organization ?? '-'} · {promoter.email}
-                </p>
-                {promoter.status === 'rejected' && promoter.rejection_reason && (
-                  <p className="meta">
-                    {t.rejectionReasonPrefix}
-                    {promoter.rejection_reason}
-                  </p>
-                )}
-              </div>
-              <span className={promoter.status === 'approved' ? 'state live' : 'state'}>
-                {promoter.status === 'approved'
-                  ? t.statusApproved
-                  : promoter.status === 'rejected'
-                    ? t.statusRejected
-                    : t.userStatusPending}
-              </span>
-              {rejectingId === promoter.id ? (
-                <RejectReasonForm
-                  label={t.promoterRejectLabel}
-                  placeholder={t.promoterRejectPlaceholder}
-                  busy={busyId === promoter.id}
-                  onCancel={() => setRejectingId(null)}
-                  onSubmit={(reason) =>
-                    void run(promoter.id, () => rejectPromoter(token, promoter.id, reason))
-                  }
-                />
-              ) : (
-                <div className="actions">
-                  <button
-                    type="button"
-                    disabled={busyId === promoter.id || promoter.status === 'approved'}
-                    onClick={() =>
-                      void run(promoter.id, () => approvePromoter(token, promoter.id))
+        groups.map((group) => (
+          <div key={group.key} className="promoter-group">
+            <h3>{group.title}</h3>
+            <div className="event-list">
+              {group.items.map((promoter) => (
+                <article key={promoter.id} className="panel promoter-row">
+                  <div>
+                    <strong>{promoter.name ?? promoter.email}</strong>
+                    <p className="meta">
+                      {promoter.organization ?? '-'} · {promoter.email}
+                    </p>
+                    {promoter.status === 'rejected' && promoter.rejection_reason && (
+                      <p className="meta">
+                        {t.rejectionReasonPrefix}
+                        {promoter.rejection_reason}
+                      </p>
+                    )}
+                  </div>
+                  <span
+                    className={
+                      promoter.status === 'approved'
+                        ? 'state live'
+                        : promoter.status === 'rejected'
+                          ? 'state rejected'
+                          : 'state pending'
                     }
                   >
-                    {t.approveButton}
-                  </button>
-                  <button
-                    type="button"
-                    className="danger"
-                    disabled={busyId === promoter.id || promoter.status === 'rejected'}
-                    onClick={() => {
-                      setError('');
-                      setRejectingId(promoter.id);
-                    }}
-                  >
-                    {t.rejectButton}
-                  </button>
-                </div>
-              )}
-            </article>
-          ))}
-        </div>
+                    {promoter.status === 'approved'
+                      ? t.statusApproved
+                      : promoter.status === 'rejected'
+                        ? t.statusRejected
+                        : t.userStatusPending}
+                  </span>
+                  {rejectingId === promoter.id ? (
+                    <RejectReasonForm
+                      label={t.promoterRejectLabel}
+                      placeholder={t.promoterRejectPlaceholder}
+                      busy={busyId === promoter.id}
+                      onCancel={() => setRejectingId(null)}
+                      onSubmit={(reason) =>
+                        void run(promoter.id, () => rejectPromoter(token, promoter.id, reason))
+                      }
+                    />
+                  ) : (
+                    <div className="actions">
+                      {promoter.status !== 'approved' && (
+                        <button
+                          type="button"
+                          disabled={busyId === promoter.id}
+                          onClick={() =>
+                            void run(promoter.id, () => approvePromoter(token, promoter.id))
+                          }
+                        >
+                          {t.approveButton}
+                        </button>
+                      )}
+                      {promoter.status !== 'rejected' && (
+                        <button
+                          type="button"
+                          className="danger"
+                          disabled={busyId === promoter.id}
+                          onClick={() => {
+                            setError('');
+                            setRejectingId(promoter.id);
+                          }}
+                        >
+                          {t.rejectButton}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {promoter.status === 'approved' && (
+                    <PromoterFinance
+                      token={token}
+                      promoter={promoter}
+                      describeError={describeError}
+                      onUpdated={replace}
+                    />
+                  )}
+                </article>
+              ))}
+            </div>
+          </div>
+        ))
       )}
     </section>
+  );
+}
+
+function PromoterFinance({
+  token,
+  promoter,
+  describeError,
+  onUpdated,
+}: {
+  token: string;
+  promoter: Promoter;
+  describeError: (err: unknown, fallback: string) => string;
+  onUpdated: (promoter: Promoter) => void;
+}) {
+  const { lang, t } = useLanguage();
+  const fmt = formatters[lang];
+  const [commission, setCommission] = useState(String(promoter.commission_percent));
+  const [amount, setAmount] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState<'commission' | 'payout' | ''>('');
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [payouts, setPayouts] = useState<PromoterPayout[] | null>(null);
+
+  async function saveCommission(e: FormEvent) {
+    e.preventDefault();
+    setBusy('commission');
+    setError('');
+    try {
+      onUpdated(await updatePromoterCommission(token, promoter.id, Number(commission)));
+    } catch (err) {
+      setError(describeError(err, t.processPromoterError));
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function submitPayout(e: FormEvent) {
+    e.preventDefault();
+    setBusy('payout');
+    setError('');
+    try {
+      const result = await createPromoterPayout(token, promoter.id, Number(amount), note || undefined);
+      onUpdated(result.promoter);
+      setAmount('');
+      setNote('');
+      setPayouts(null);
+    } catch (err) {
+      setError(describeError(err, t.processPromoterError));
+      setBusy('');
+      return;
+    }
+    setBusy('');
+    if (historyOpen) {
+      try {
+        setPayouts(await listPromoterPayouts(token, promoter.id));
+      } catch (err) {
+        setError(describeError(err, t.processPromoterError));
+      }
+    }
+  }
+
+  async function toggleHistory() {
+    setHistoryOpen((open) => !open);
+    if (historyOpen || payouts) return;
+    setError('');
+    try {
+      setPayouts(await listPromoterPayouts(token, promoter.id));
+    } catch (err) {
+      setError(describeError(err, t.processPromoterError));
+    }
+  }
+
+  return (
+    <div className="promoter-finance">
+      <div className="finance-summary">
+        <div className="finance-stats">
+          <div className="finance-stat">
+            <span className="meta">{t.promoterNetLabel}</span>
+            <strong>{fmt.price(promoter.net_revenue)}</strong>
+          </div>
+          <div className="finance-stat">
+            <span className="meta">{t.promoterPaidOutLabel}</span>
+            <strong>{fmt.price(promoter.paid_out)}</strong>
+          </div>
+          <div className="finance-stat">
+            <span className="meta">{t.promoterBalanceLabel}</span>
+            <strong>{fmt.price(promoter.balance)}</strong>
+          </div>
+        </div>
+        <button type="button" className="ghost" onClick={() => setOpen((value) => !value)}>
+          {open ? t.closeFinance : t.manageFinance}
+        </button>
+      </div>
+      {open && (
+        <>
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="finance-forms">
+            <form className="finance-block" onSubmit={(e) => void saveCommission(e)}>
+              <h4>{t.commissionLabel}</h4>
+              <div className="finance-fields">
+                <label>
+                  {t.commissionShort}
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    value={commission}
+                    onChange={(e) => setCommission(e.target.value)}
+                    required
+                  />
+                </label>
+              </div>
+              <div className="finance-actions">
+                <button type="submit" disabled={busy !== ''}>
+                  {t.saveCommission}
+                </button>
+              </div>
+            </form>
+            <form className="finance-block" onSubmit={(e) => void submitPayout(e)}>
+              <h4>{t.payoutTitle}</h4>
+              <div className="finance-fields">
+                <label>
+                  {t.payoutAmountLabel}
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  {t.payoutNoteLabel}
+                  <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />
+                </label>
+              </div>
+              <div className="finance-actions">
+                <button type="submit" disabled={busy !== '' || promoter.balance <= 0}>
+                  {t.payoutSubmit}
+                </button>
+              </div>
+            </form>
+          </div>
+          <button type="button" className="ghost finance-history-toggle" onClick={() => void toggleHistory()}>
+            {historyOpen ? t.closeHistory : t.payoutHistoryButton}
+          </button>
+          {historyOpen &&
+            (payouts === null ? (
+              <p className="meta">{t.loadingPayouts}</p>
+            ) : payouts.length === 0 ? (
+              <p className="meta">{t.payoutHistoryEmpty}</p>
+            ) : (
+              <ul className="payout-list">
+                {payouts.map((payout) => (
+                  <li key={payout.id}>
+                    <strong>{fmt.price(payout.amount)}</strong>
+                    <span className="meta">
+                      {fmt.dateTime(payout.created_at)}
+                      {payout.note ? ` · ${payout.note}` : ''}
+                    </span>
+                    {payout.created_by_email && (
+                      <span className="meta">{t.payoutBy(payout.created_by_email)}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ))}
+        </>
+      )}
+    </div>
   );
 }
 

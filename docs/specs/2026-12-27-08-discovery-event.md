@@ -23,7 +23,7 @@ Pembeli bisa mencari dan memfilter event berdasarkan kata kunci, kota, tanggal, 
 3. `GET /orders/:access_token` mengembalikan `server_time` ISO.
 4. Detail event di web menampilkan banner (poster), deskripsi, lineup, jadwal, alamat/tautan peta venue, FAQ, dan tombol share (Web Share API; fallback salin tautan).
 5. Beranda web punya input pencarian, pilih kota, pilih kategori, tanggal dari/sampai, tombol terapkan/reset, dan empty state saat kombinasi tidak menghasilkan event.
-6. Hitung mundur penjualan (menuju `starts_at`) di detail event dan batas bayar (`expires_at`) di halaman order dihitung dari selisih waktu server, bukan jam klien.
+6. Hitung mundur penjualan (menuju `starts_at`) di detail event dan batas bayar (`expires_at`) di halaman order dihitung dari selisih waktu server, bukan jam klien. Kategori berstatus `upcoming` juga menampilkan hitung mundur menuju `starts_at` jadwal penjualan terdekat (berbasis `server_time`).
 7. Promotor bisa mengisi field detail pada event draft/rejected; admin bisa mengisi field detail pada event mana pun.
 
 ## Acceptance criteria (bisa dites)

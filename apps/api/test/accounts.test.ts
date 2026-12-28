@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
@@ -69,6 +69,7 @@ after(async () => {
   await prisma.auditLog.deleteMany({ where: { actorUserId: { in: userIds } } });
   await prisma.user.deleteMany({ where: { email: { in: emails } } });
   await prisma.magicLinkToken.deleteMany({ where: { email: { in: emails } } });
+  await prisma.verification.deleteMany({ where: { value: { in: emails } } });
   await prisma.emailOutbox.deleteMany({ where: { to: { in: emails } } });
   await prisma.buyer.deleteMany({ where: { email: { in: emails } } });
   await prisma.$disconnect();
@@ -79,17 +80,36 @@ test('promotor: register pending, approval admin, login, audit log', async () =>
   assert.equal(login.status, 200);
   assert.equal(login.body.role, 'admin');
   const adminToken = login.body.token as string;
+  const migratedAccount = await prisma.account.findFirst({
+    where: { userId: adminId, providerId: 'credential' },
+  });
+  assert.ok(migratedAccount?.password);
+  assert.equal(
+    (await prisma.user.findUniqueOrThrow({ where: { id: adminId } })).passwordHash,
+    null,
+  );
 
   const email = `promotor-${suffix}@test.local`;
   touchedEmails.add(email);
   const reg = await api('POST', '/auth/register/promotor', {
     name: 'Promotor Satu',
     organization: 'Org Satu',
+    contact_wa: '081234567890',
     email,
     password: 'password-promotor',
   });
   assert.equal(reg.status, 201);
   assert.equal(reg.body.status, 'pending');
+  const registered = await prisma.user.findUniqueOrThrow({ where: { email } });
+  assert.equal(registered.contactWa, '6281234567890');
+
+  const noContact = await api('POST', '/auth/register/promotor', {
+    name: 'Tanpa Kontak',
+    organization: 'Org',
+    email: `tanpa-kontak-${suffix}@test.local`,
+    password: 'password-promotor',
+  });
+  assert.equal(noContact.status, 400);
 
   const pendingLogin = await api('POST', '/auth/login', {
     email,
@@ -135,6 +155,7 @@ test('promotor: reject menyimpan alasan dan blokir login', async () => {
   await api('POST', '/auth/register/promotor', {
     name: 'Promotor Dua',
     organization: 'Org Dua',
+    contact_wa: '081234567891',
     email,
     password: 'password-promotor',
   });
@@ -163,6 +184,7 @@ test('promotor: reject menyimpan alasan dan blokir login', async () => {
   await api('POST', '/auth/register/promotor', {
     name: 'Promotor Live',
     organization: 'Org Live',
+    contact_wa: '081234567892',
     email: email2,
     password: 'password-promotor',
   });
@@ -226,17 +248,43 @@ test('buyer: magic link sekali pakai, token kedaluwarsa ditolak, admin-only appr
   assert.equal(second.status, 400);
   assert.equal(second.body.error.code, 'INVALID_MAGIC_LINK');
 
-  const rawExpired = `expired-${suffix}`;
-  await prisma.magicLinkToken.create({
-    data: {
-      email,
-      tokenHash: createHash('sha256').update(rawExpired).digest('hex'),
-      expiresAt: new Date(Date.now() - 60_000),
-    },
+  const expiredRequest = await api('POST', '/auth/magic-link/request', { email });
+  const rawExpired = new URL(expiredRequest.body.dev_link).searchParams.get('token');
+  assert.ok(rawExpired);
+  const latestVerification = await prisma.verification.findFirst({
+    orderBy: { createdAt: 'desc' },
+  });
+  assert.ok(latestVerification);
+  await prisma.verification.update({
+    where: { id: latestVerification.id },
+    data: { expiresAt: new Date(Date.now() - 60_000) },
   });
   const expired = await api('POST', '/auth/magic-link/verify', { token: rawExpired });
   assert.equal(expired.status, 400);
 
   const forbidden = await api('POST', '/admin/promoters/00000000-0000-0000-0000-000000000000/approve', undefined, verify.body.token);
   assert.equal(forbidden.status, 403);
+});
+
+test('auth: session cookie dipakai dan logout mencabut session', async () => {
+  const login = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+  });
+  assert.equal(login.status, 200);
+  const setCookie = login.headers.getSetCookie();
+  assert.ok(setCookie.some((cookie) => cookie.startsWith('better-auth.session_token=')));
+  const cookie = setCookie.map((value) => value.split(';')[0]).join('; ');
+  const data = await login.json();
+
+  const meWithCookie = await fetch(`${baseUrl}/auth/me`, { headers: { Cookie: cookie } });
+  assert.equal(meWithCookie.status, 200);
+  assert.equal((await meWithCookie.json()).role, 'admin');
+
+  const logout = await api('POST', '/auth/logout', undefined, data.token);
+  assert.equal(logout.status, 204);
+  assert.equal((await api('GET', '/auth/me', undefined, data.token)).status, 401);
+  const meAfterCookie = await fetch(`${baseUrl}/auth/me`, { headers: { Cookie: cookie } });
+  assert.equal(meAfterCookie.status, 401);
 });

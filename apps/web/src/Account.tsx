@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import {
-  requestMagicLink,
-  registerPromotor,
-  setBuyerToken,
-  verifyMagicLink,
-} from './api';
+import { requestMagicLink, registerPromotor, verifyMagicLink } from './api';
 import { useLanguage } from './i18n';
 
 export function LoginChoice() {
@@ -46,6 +41,7 @@ export function PromotorRegister() {
   const { t } = useLanguage();
   const [name, setName] = useState('');
   const [organization, setOrganization] = useState('');
+  const [contactWa, setContactWa] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -57,7 +53,7 @@ export function PromotorRegister() {
     setBusy(true);
     setError('');
     try {
-      await registerPromotor({ name, organization, email, password });
+      await registerPromotor({ name, organization, contact_wa: contactWa, email, password });
       setDone(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : t.errorFallback);
@@ -89,6 +85,17 @@ export function PromotorRegister() {
         <label>
           {t.registerOrg}
           <input value={organization} onChange={(e) => setOrganization(e.target.value)} required />
+        </label>
+        <label>
+          {t.registerContactWa}
+          <input
+            type="tel"
+            autoComplete="tel"
+            placeholder={t.registerContactWaPlaceholder}
+            value={contactWa}
+            onChange={(e) => setContactWa(e.target.value)}
+            required
+          />
         </label>
         <label>
           Email
@@ -202,7 +209,6 @@ export function BuyerVerify({ token }: { token: string }) {
     startedFor.current = token;
     verifyMagicLink(token)
       .then((result) => {
-        setBuyerToken(result.token);
         setMessage(t.verifySent(result.buyer.email));
         setStatus('done');
       })

@@ -185,3 +185,39 @@ export async function processEmailOutbox(
 export async function runEmailJob(): Promise<void> {
   await processEmailOutbox();
 }
+
+/** Kirim email ke pendaftar "Set notification" saat jadwal penjualan event mulai. */
+export async function runSaleReminderJob(): Promise<void> {
+  const now = new Date();
+  const pending = await prisma.eventNotification.findMany({
+    where: {
+      notifiedAt: null,
+      event: {
+        published: true,
+        status: 'approved',
+        categories: { some: { saleWindows: { some: { startsAt: { lte: now } } } } },
+      },
+    },
+    include: { event: { select: { id: true, name: true } } },
+    orderBy: { createdAt: 'asc' },
+    take: 100,
+  });
+  for (const row of pending) {
+    const claimed = await prisma.eventNotification.updateMany({
+      where: { id: row.id, notifiedAt: null },
+      data: { notifiedAt: now },
+    });
+    if (claimed.count === 0) continue;
+    const url = `${env.APP_BASE_URL}/events/${encodeURIComponent(row.event.id)}`;
+    try {
+      await sendEmail({
+        to: row.email,
+        subject: `Tiket ${row.event.name} sudah dijual`,
+        body: `Penjualan tiket ${row.event.name} sudah dibuka.\n\nBeli tiket di: ${url}`,
+      });
+    } catch (err) {
+      await prisma.eventNotification.update({ where: { id: row.id }, data: { notifiedAt: null } });
+      throw err;
+    }
+  }
+}

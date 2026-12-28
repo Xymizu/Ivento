@@ -11,6 +11,7 @@ enum UserRole {
   admin
   petugas
   promotor
+  buyer
 
   @@map("user_role")
 }
@@ -51,26 +52,84 @@ enum OrderStatus {
 model User {
   id              String       @id @default(uuid()) @db.Uuid
   email           String       @unique
-  passwordHash    String       @map("password_hash")
-  role            UserRole
+  passwordHash    String?      @map("password_hash")
+  role            UserRole     @default(buyer)
   name            String?
   organization    String?
-  status          UserStatus   @default(approved)
-  rejectionReason String?      @map("rejection_reason")
-  scanned         Ticket[]     @relation("ScannedBy")
-  events          Event[]      @relation("PromoterEvents")
-  assignments     EventStaff[] @relation("StaffAssignments")
-  promos          PromoCode[]  @relation("PromoterPromos")
+  contactWa       String?          @map("contact_wa")
+  commissionBps   Int              @default(1000) @map("commission_bps")
+  status          UserStatus       @default(approved)
+  rejectionReason String?          @map("rejection_reason")
+  emailVerified   Boolean          @default(false) @map("email_verified")
+  image           String?
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sessions        Session[]
+  accounts        Account[]
+  orders          Order[]          @relation("BuyerOrders")
+  scanned         Ticket[]         @relation("ScannedBy")
+  events          Event[]          @relation("PromoterEvents")
+  assignments     EventStaff[]     @relation("StaffAssignments")
+  promos          PromoCode[]      @relation("PromoterPromos")
+  payouts         PromoterPayout[] @relation("PromoterPayouts")
+  createdPayouts  PromoterPayout[] @relation("CreatedPayouts")
 
   @@map("users")
 }
 
+model Session {
+  id        String   @id @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  token     String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @db.Uuid
+  accountId             String    @map("account_id") @db.Uuid
+  providerId            String    @map("provider_id")
+  userId                String    @map("user_id") @db.Uuid
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?   @map("access_token")
+  refreshToken          String?   @map("refresh_token")
+  idToken               String?   @map("id_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at") @db.Timestamptz(3)
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at") @db.Timestamptz(3)
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id @db.Uuid
+  identifier String
+  value      String
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+// Tabel lama dipertahankan agar data asli tidak hilang; tidak dipakai lagi oleh kode.
 model Buyer {
   id        String   @id @default(uuid()) @db.Uuid
   email     String   @unique
   name      String?
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  orders    Order[]
 
   @@map("buyers")
 }
@@ -142,6 +201,7 @@ model Event {
   categories      Category[]
   staff           EventStaff[]
   promos          PromoCode[]
+  notifications   EventNotification[]
 
   @@index([promoterId])
   @@index([status, published])
@@ -195,10 +255,12 @@ model Order {
   category     Category     @relation(fields: [categoryId], references: [id])
   qty          Int
   total        Int
+  platformFee  Int          @default(0) @map("platform_fee")
+  promoterNet  Int          @default(0) @map("promoter_net")
   buyerName    String       @map("buyer_name")
   buyerEmail   String       @map("buyer_email")
   buyerId      String?      @map("buyer_id") @db.Uuid
-  buyer        Buyer?       @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  buyer        User?        @relation("BuyerOrders", fields: [buyerId], references: [id], onDelete: SetNull)
   status       OrderStatus  @default(pending)
   accessToken  String       @unique @map("access_token")
   expiresAt    DateTime     @map("expires_at") @db.Timestamptz(3)
@@ -221,6 +283,20 @@ model Order {
   @@map("orders")
 }
 
+model PromoterPayout {
+  id          String   @id @default(uuid()) @db.Uuid
+  promoterId  String   @map("promoter_id") @db.Uuid
+  promoter    User     @relation("PromoterPayouts", fields: [promoterId], references: [id])
+  amount      Int
+  note        String?
+  createdById String   @map("created_by_id") @db.Uuid
+  createdBy   User     @relation("CreatedPayouts", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([promoterId, createdAt])
+  @@map("promoter_payouts")
+}
+
 model SaleWindow {
   id         String   @id @default(uuid()) @db.Uuid
   categoryId String   @map("category_id") @db.Uuid
@@ -233,6 +309,19 @@ model SaleWindow {
 
   @@index([categoryId, startsAt])
   @@map("sale_windows")
+}
+
+model EventNotification {
+  id         String    @id @default(uuid()) @db.Uuid
+  eventId    String    @map("event_id") @db.Uuid
+  event      Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  email      String
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  notifiedAt DateTime? @map("notified_at") @db.Timestamptz(3)
+
+  @@unique([eventId, email])
+  @@index([notifiedAt])
+  @@map("event_notifications")
 }
 
 model PromoCode {

@@ -15,7 +15,6 @@ const schema = z.object({
   HOST: z.string().min(1).default('0.0.0.0'),
   APP_BASE_URL: z.url().default('http://localhost:3000'),
   JWT_SECRET: z.string().min(16),
-  JWT_EXPIRES_IN: z.string().default('8h'),
   TICKET_SIGNING_PRIVATE_KEY: z.string().min(1),
   PAYMENT_MODE: z.enum(['mock', 'midtrans']).default('mock'),
   MIDTRANS_SERVER_KEY: z.string().min(1),

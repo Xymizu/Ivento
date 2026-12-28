@@ -150,6 +150,7 @@ test('admin users: akses ditolak non-admin dan validasi reject', async () => {
   await api('POST', '/auth/register/promotor', {
     name: 'Promotor Users',
     organization: 'Org Users',
+    contact_wa: '081234567893',
     email,
     password: 'password-promotor',
   });

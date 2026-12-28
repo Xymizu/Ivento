@@ -317,6 +317,9 @@ function CategoryRow({ token, category, describeError, onSaved, onDeleted }: Row
           </button>
         </div>
       </form>
+      {Number(price) > 0 && Number(price) < 30000 && (
+        <p className="field-hint">{t.lowTicketHint}</p>
+      )}
       {error && (
         <p className="error-text" role="alert">
           {error}
@@ -406,6 +409,9 @@ function AddCategoryForm({ token, eventId, describeError, onCreated }: AddProps)
           </button>
         </div>
       </form>
+      {Number(price) > 0 && Number(price) < 30000 && (
+        <p className="field-hint">{t.lowTicketHint}</p>
+      )}
       {error && (
         <p className="error-text" role="alert">
           {error}

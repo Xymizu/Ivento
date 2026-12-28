@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { hash } from 'bcryptjs';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
@@ -394,39 +395,88 @@ router.delete('/admin/categories/:id', async (req, res) => {
   res.status(204).end();
 });
 
-function toPromoter(user: {
+type AdminPromoterRow = {
   id: string;
   email: string;
   name: string | null;
   organization: string | null;
   status: string;
-  rejectionReason: string | null;
-}) {
+  rejection_reason: string | null;
+  commission_bps: number;
+  gross_revenue: number;
+  platform_fee: number;
+  net_revenue: number;
+  paid_out: number;
+};
+
+function promoterRows(id: string | null) {
+  return prisma.$queryRaw<AdminPromoterRow[]>`
+    SELECT
+      u.id, u.email, u.name, u.organization, u.status::text AS status, u.rejection_reason,
+      u.commission_bps,
+      COALESCE((
+        SELECT SUM(o.total)
+        FROM orders o
+        JOIN categories c ON c.id = o.category_id
+        JOIN events e ON e.id = c.event_id
+        WHERE o.status = 'paid' AND e.promoter_id = u.id
+      ), 0)::int AS gross_revenue,
+      COALESCE((
+        SELECT SUM(o.platform_fee)
+        FROM orders o
+        JOIN categories c ON c.id = o.category_id
+        JOIN events e ON e.id = c.event_id
+        WHERE o.status = 'paid' AND e.promoter_id = u.id
+      ), 0)::int AS platform_fee,
+      COALESCE((
+        SELECT SUM(o.promoter_net)
+        FROM orders o
+        JOIN categories c ON c.id = o.category_id
+        JOIN events e ON e.id = c.event_id
+        WHERE o.status = 'paid' AND e.promoter_id = u.id
+      ), 0)::int AS net_revenue,
+      COALESCE((
+        SELECT SUM(p.amount) FROM promoter_payouts p WHERE p.promoter_id = u.id
+      ), 0)::int AS paid_out
+    FROM users u
+    WHERE u.role = 'promotor' AND (${id}::uuid IS NULL OR u.id = ${id}::uuid)
+    ORDER BY u.status ASC, u.email ASC`;
+}
+
+function toPromoter(user: AdminPromoterRow) {
   return {
     id: user.id,
     email: user.email,
     name: user.name,
     organization: user.organization,
     status: user.status,
-    rejection_reason: user.rejectionReason,
+    rejection_reason: user.rejection_reason,
+    commission_percent: user.commission_bps / 100,
+    gross_revenue: user.gross_revenue,
+    platform_fee: user.platform_fee,
+    net_revenue: user.net_revenue,
+    paid_out: user.paid_out,
+    balance: user.net_revenue - user.paid_out,
   };
 }
 
+async function promoterWithStats(id: string) {
+  const [promoter] = await promoterRows(id);
+  if (!promoter) throw new AppError(404, 'NOT_FOUND', 'Promotor tidak ditemukan');
+  return toPromoter(promoter);
+}
+
 const rejectPromoterSchema = z.object({ reason: z.string().trim().min(1) });
+const commissionSchema = z.object({
+  commission_percent: z.number().min(0).max(100),
+});
+const payoutSchema = z.object({
+  amount: z.number().int().positive().max(2_147_483_647),
+  note: z.string().trim().max(500).optional(),
+});
 
 router.get('/admin/promoters', async (_req, res) => {
-  const promoters = await prisma.user.findMany({
-    where: { role: 'promotor' },
-    orderBy: [{ status: 'asc' }, { email: 'asc' }],
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      organization: true,
-      status: true,
-      rejectionReason: true,
-    },
-  });
+  const promoters = await promoterRows(null);
   res.json({ promoters: promoters.map(toPromoter) });
 });
 
@@ -444,8 +494,7 @@ router.post('/admin/promoters/:id/approve', async (req, res) => {
     entityType: 'user',
     entityId: id,
   });
-  const promoter = await prisma.user.findUniqueOrThrow({ where: { id } });
-  res.json(toPromoter(promoter));
+  res.json(await promoterWithStats(id));
 });
 
 router.post('/admin/promoters/:id/reject', async (req, res) => {
@@ -464,8 +513,98 @@ router.post('/admin/promoters/:id/reject', async (req, res) => {
     entityId: id,
     metadata: { reason: body.reason },
   });
-  const promoter = await prisma.user.findUniqueOrThrow({ where: { id } });
-  res.json(toPromoter(promoter));
+  res.json(await promoterWithStats(id));
+});
+
+router.patch('/admin/promoters/:id/commission', async (req, res) => {
+  const id = parseId(req.params.id, 'Promotor tidak ditemukan');
+  const body = parse(commissionSchema, req.body);
+  const updated = await prisma.user.updateMany({
+    where: { id, role: 'promotor' },
+    data: { commissionBps: Math.round(body.commission_percent * 100) },
+  });
+  if (updated.count === 0) throw new AppError(404, 'NOT_FOUND', 'Promotor tidak ditemukan');
+  await logAudit({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: 'promotor_commission_update',
+    entityType: 'user',
+    entityId: id,
+    metadata: { commission_percent: body.commission_percent },
+  });
+  res.json(await promoterWithStats(id));
+});
+
+router.post('/admin/promoters/:id/payouts', async (req, res) => {
+  const id = parseId(req.params.id, 'Promotor tidak ditemukan');
+  const body = parse(payoutSchema, req.body);
+  const payout = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM users WHERE id = ${id}::uuid AND role = 'promotor' FOR UPDATE`;
+    if (locked.length === 0) throw new AppError(404, 'NOT_FOUND', 'Promotor tidak ditemukan');
+    const [sums] = await tx.$queryRaw<{ net_revenue: number; paid_out: number }[]>`
+      SELECT
+        COALESCE((
+          SELECT SUM(o.promoter_net)
+          FROM orders o
+          JOIN categories c ON c.id = o.category_id
+          JOIN events e ON e.id = c.event_id
+          WHERE o.status = 'paid' AND e.promoter_id = ${id}::uuid
+        ), 0)::int AS net_revenue,
+        COALESCE((
+          SELECT SUM(p.amount) FROM promoter_payouts p WHERE p.promoter_id = ${id}::uuid
+        ), 0)::int AS paid_out`;
+    if (body.amount > sums.net_revenue - sums.paid_out) {
+      throw new AppError(409, 'INSUFFICIENT_BALANCE', 'Saldo promotor tidak cukup');
+    }
+    return tx.promoterPayout.create({
+      data: {
+        promoterId: id,
+        amount: body.amount,
+        note: body.note || null,
+        createdById: req.user!.id,
+      },
+    });
+  });
+  await logAudit({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: 'promotor_payout_create',
+    entityType: 'user',
+    entityId: id,
+    metadata: { amount: body.amount, note: body.note || null },
+  });
+  res.status(201).json({
+    payout: {
+      id: payout.id,
+      amount: payout.amount,
+      note: payout.note,
+      created_at: payout.createdAt.toISOString(),
+    },
+    promoter: await promoterWithStats(id),
+  });
+});
+
+router.get('/admin/promoters/:id/payouts', async (req, res) => {
+  const id = parseId(req.params.id, 'Promotor tidak ditemukan');
+  await promoterWithStats(id);
+  const payouts = await prisma.$queryRaw<
+    { id: string; amount: number; note: string | null; created_at: Date; created_by_email: string }[]
+  >`
+    SELECT p.id, p.amount, p.note, p.created_at, u.email AS created_by_email
+    FROM promoter_payouts p
+    JOIN users u ON u.id = p.created_by_id
+    WHERE p.promoter_id = ${id}::uuid
+    ORDER BY p.created_at DESC`;
+  res.json({
+    payouts: payouts.map((payout) => ({
+      id: payout.id,
+      amount: payout.amount,
+      note: payout.note,
+      created_at: payout.created_at.toISOString(),
+      created_by_email: payout.created_by_email,
+    })),
+  });
 });
 
 
@@ -512,6 +651,7 @@ const rejectUserSchema = z.object({ reason: z.string().trim().min(1).max(500) })
 
 router.get('/admin/users', async (_req, res) => {
   const users = await prisma.user.findMany({
+    where: { role: { not: 'buyer' } },
     orderBy: [{ role: 'asc' }, { email: 'asc' }],
     select: adminUserSelect,
   });
@@ -525,14 +665,24 @@ router.post('/admin/users', async (req, res) => {
     select: { id: true },
   });
   if (existing) throw new AppError(409, 'EMAIL_TAKEN', 'Email sudah terdaftar');
+  const userId = randomUUID();
   const user = await prisma.user.create({
     data: {
+      id: userId,
       email: body.email,
-      passwordHash: await hash(body.password, 10),
       role: body.role,
       name: body.name ?? null,
       organization: body.organization ?? null,
       status: 'approved',
+      emailVerified: true,
+      accounts: {
+        create: {
+          id: randomUUID(),
+          accountId: userId,
+          providerId: 'credential',
+          password: await hash(body.password, 10),
+        },
+      },
     },
     select: adminUserSelect,
   });

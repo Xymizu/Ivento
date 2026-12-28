@@ -8,7 +8,7 @@ Status: usulan, setujui dulu sebelum scaffold.
 | Frontend | React + Vite + TypeScript | SPA cukup untuk V1 |
 | Backend/API | Node.js + Express + TypeScript, validasi Zod | Sederhana |
 | Database | PostgreSQL + Prisma **(sulit dibalik)** | Transaksi dan update bersyarat |
-| Auth | JWT untuk admin, petugas, promotor approved, dan pembeli (magic link opsional); guest checkout tetap ada | Sesuai PRD V2 |
+| Auth | Better Auth: session cookie httpOnly untuk web (admin, petugas, promotor approved, pembeli via magic link) + bearer token untuk scanner; guest checkout tetap ada | Satu mekanisme session, bisa dicabut |
 | Scanner | Flutter + mobile_scanner | Android dulu |
 | Pembayaran | Midtrans Snap sandbox, di balik adapter (ada mode mock) | Load test tidak membebani Midtrans |
 | Hosting/deploy | 1 VPS, Caddy (HTTPS) | Cukup untuk 500 pengunjung, dibuktikan dengan k6 |
@@ -27,9 +27,11 @@ docs/           arsitektur dan spec
 ## Skema data
 | Tabel | Field kunci | Catatan |
 |---|---|---|
-| users | id, email, password_hash, role (admin/petugas/promotor), name, organization, status (pending/approved/rejected), rejection_reason | email unik |
-| buyers | id, email, name, created_at | akun pembeli dari magic link (email terverifikasi); email unik |
-| magic_link_tokens | id, email, token_hash, expires_at, used_at, created_at | sekali pakai, 15 menit |
+| users | id, email, password_hash nullable, role (admin/petugas/promotor/buyer), name, organization, status (pending/approved/rejected), rejection_reason, email_verified, created_at, updated_at | email unik; semua akun termasuk pembeli ada di sini |
+| accounts | id, account_id, provider_id, user_id, password, ... | kredensial Better Auth (provider `credential`, hash bcrypt) |
+| sessions | id, token, user_id, expires_at, ip_address, user_agent, ... | session Better Auth; logout menghapus baris |
+| verifications | id, identifier, value, expires_at, ... | token magic link Better Auth (sekali pakai, 15 menit) |
+| buyers, magic_link_tokens | tabel lama | dipertahankan untuk data asli, tidak dipakai kode baru |
 | email_outbox | id, to, subject, body, html, template, order_id unik, status, attempts, error, created_at, sent_at | outbox dev untuk magic link/e-tiket; satu email e-tiket per order |
 | audit_logs | id, actor_user_id, actor_role, action, entity_type, entity_id, metadata, created_at | hanya insert |
 | events | id, name, venue, starts_at, poster_url, published, promoter_id, status (draft/pending_review/approved/rejected), published_at, rejection_reason, description, city, category_label, venue_address, map_url, lineup, schedule, faq | promoter_id nullable untuk event lama; index (city, starts_at), (category_label) |
@@ -54,7 +56,7 @@ Detail lengkap: `docs/api-contract.md` (konvensi, auth, request/response, error,
 Ringkasan endpoint:
 | Endpoint | Auth | Fungsi |
 |---|---|---|
-| POST /auth/login, /auth/register/promotor, /auth/magic-link/* | publik | token JWT admin/petugas/promotor approved; magic link pembeli |
+| POST /auth/login, /auth/logout, /auth/register/promotor, /auth/magic-link/* | publik | session Better Auth (cookie httpOnly + bearer token) untuk admin/petugas/promotor approved/pembeli |
 | GET /events?q=&city=&category=&date_from=&date_to=, /events/:id | publik | event approved + published + sisa stok, filter, detail lengkap + `server_time` |
 | /admin/events, /admin/categories (GET/POST/PATCH/DELETE) | admin | kelola event/kategori, approval event, staff |
 | /promotor/events, /promotor/upload/poster, /promotor/petugas | promotor | event miliknya, upload poster, staff event |

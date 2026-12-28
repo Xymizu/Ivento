@@ -67,9 +67,15 @@ export async function runExpiryJob(): Promise<void> {
 export async function settlePaidOrder(orderId: string): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const pending = await tx.$queryRaw<StockRow[]>`
-      UPDATE orders SET status = 'paid', paid_at = now()
-      WHERE id = ${orderId}::uuid AND status = 'pending'
-      RETURNING category_id, qty, promo_code_id`;
+      UPDATE orders o
+      SET status = 'paid', paid_at = now(),
+          platform_fee = (o.total * COALESCE(u.commission_bps, 0)) / 10000,
+          promoter_net = o.total - (o.total * COALESCE(u.commission_bps, 0)) / 10000
+      FROM categories c
+      JOIN events e ON e.id = c.event_id
+      LEFT JOIN users u ON u.id = e.promoter_id
+      WHERE o.id = ${orderId}::uuid AND o.status = 'pending' AND c.id = o.category_id
+      RETURNING o.category_id, o.qty, o.promo_code_id`;
     if (pending.length > 0) {
       await issueTickets(tx, orderId, pending[0].qty);
       await queueTicketEmail(tx, orderId);
@@ -114,8 +120,14 @@ export async function settlePaidOrder(orderId: string): Promise<void> {
     }
 
     const moved = await tx.$executeRaw`
-      UPDATE orders SET status = 'paid', paid_at = now()
-      WHERE id = ${orderId}::uuid AND status = 'expired'`;
+      UPDATE orders o
+      SET status = 'paid', paid_at = now(),
+          platform_fee = (o.total * COALESCE(u.commission_bps, 0)) / 10000,
+          promoter_net = o.total - (o.total * COALESCE(u.commission_bps, 0)) / 10000
+      FROM categories c
+      JOIN events e ON e.id = c.event_id
+      LEFT JOIN users u ON u.id = e.promoter_id
+      WHERE o.id = ${orderId}::uuid AND o.status = 'expired' AND c.id = o.category_id`;
     if (moved === 0) {
       await tx.$executeRaw`
         UPDATE categories SET taken = taken - ${current.qty}
@@ -157,9 +169,15 @@ export async function resolveNeedsReview(
 
   await prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<StockRow[]>`
-      UPDATE orders SET status = 'paid', paid_at = COALESCE(paid_at, now())
-      WHERE id = ${orderId}::uuid AND status = 'needs_review'
-      RETURNING category_id, qty, promo_code_id`;
+      UPDATE orders o
+      SET status = 'paid', paid_at = COALESCE(o.paid_at, now()),
+          platform_fee = (o.total * COALESCE(u.commission_bps, 0)) / 10000,
+          promoter_net = o.total - (o.total * COALESCE(u.commission_bps, 0)) / 10000
+      FROM categories c
+      JOIN events e ON e.id = c.event_id
+      LEFT JOIN users u ON u.id = e.promoter_id
+      WHERE o.id = ${orderId}::uuid AND o.status = 'needs_review' AND c.id = o.category_id
+      RETURNING o.category_id, o.qty, o.promo_code_id`;
     if (rows.length === 0) {
       const exists = await tx.order.findUnique({ where: { id: orderId }, select: { id: true } });
       if (!exists) throw new AppError(404, 'NOT_FOUND', 'Order tidak ditemukan');
@@ -287,11 +305,11 @@ export async function createOrder(input: CreateOrderInput) {
 
     let buyerId: string | null = null;
     if (input.buyerId) {
-      const buyer = await tx.buyer.findUnique({
+      const buyer = await tx.user.findUnique({
         where: { id: input.buyerId },
-        select: { id: true, email: true },
+        select: { id: true, email: true, role: true },
       });
-      if (buyer && buyer.email === input.buyerEmail) buyerId = buyer.id;
+      if (buyer && buyer.role === 'buyer' && buyer.email === input.buyerEmail) buyerId = buyer.id;
     }
 
     const total = unitPrice * input.qty - discount;

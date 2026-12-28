@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, RefObject } from 'react';
 import { BuyerLogin, BuyerVerify, LoginChoice, PromotorRegister } from './Account';
 import { BuyerTickets } from './BuyerTickets';
-import { ApiError, createOrder, getPublicEvent, listPublicEvents } from './api';
+import { ApiError, createOrder, getPublicEvent, listPublicEvents, setEventNotification } from './api';
 import type { PublicCategory, PublicEvent, PublicEventFilters } from './api';
 import { Countdown } from './Countdown';
 import {
@@ -24,6 +24,13 @@ function currentPrice(category: PublicCategory, now: number): number | null {
     (w) => Date.parse(w.starts_at) <= now && now < Date.parse(w.ends_at),
   );
   return active ? active.price : null;
+}
+
+function nextSaleStart(category: PublicCategory, now: number): string | null {
+  const upcoming = category.sale_windows
+    .filter((w) => Date.parse(w.starts_at) > now)
+    .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
+  return upcoming[0]?.starts_at ?? null;
 }
 
 type TicketStatus = 'available' | 'soldout' | 'upcoming';
@@ -636,7 +643,7 @@ function ShareButton({ title }: { title: string }) {
   }
 
   return (
-    <div className="actions share-row">
+    <>
       <button type="button" className="ghost" onClick={() => void share()}>
         {t.shareEvent}
       </button>
@@ -645,7 +652,7 @@ function ShareButton({ title }: { title: string }) {
           {status}
         </span>
       )}
-    </div>
+    </>
   );
 }
 
@@ -730,7 +737,9 @@ function EventDetail({ id }: { id: string }) {
               />
             </p>
           )}
-          <ShareButton title={data.name} />
+          <div className="actions share-row">
+            <ShareButton title={data.name} />
+          </div>
         </div>
         <div className="detail-media">
           <Poster event={data} priority />
@@ -859,6 +868,10 @@ function TicketPanel({ event }: { event: PublicEvent }) {
   const available = event.categories.filter(
     (category) => categoryStatus(category, now) === 'available',
   );
+  const upcoming = event.categories.some(
+    (category) =>
+      categoryStatus(category, now) === 'upcoming' && nextSaleStart(category, now) !== null,
+  );
   const [categoryId, setCategoryId] = useState(available[0]?.id ?? '');
   const selectRef = useRef<HTMLSelectElement>(null);
 
@@ -875,11 +888,13 @@ function TicketPanel({ event }: { event: PublicEvent }) {
           <p className="empty">{t.ticketsEmpty}</p>
         ) : (
           <>
+            {available.length === 0 && upcoming && <NotifyForm eventId={event.id} />}
             <ul className="ticket-grid">
               {event.categories.map((category) => {
                 const status = categoryStatus(category, now);
                 const price = currentPrice(category, now);
                 const selected = category.id === categoryId;
+                const nextStart = status === 'upcoming' ? nextSaleStart(category, now) : null;
                 const statusLabel =
                   status === 'available'
                     ? t.ticketsAvailable
@@ -918,6 +933,16 @@ function TicketPanel({ event }: { event: PublicEvent }) {
                           ))}
                         </ul>
                       )}
+                      {nextStart && (
+                        <p className="meta">
+                          <Countdown
+                            target={nextStart}
+                            serverTime={event.server_time ?? new Date(now).toISOString()}
+                            prefix={t.saleOpensIn}
+                            expiredText={t.salesOpenNow}
+                          />
+                        </p>
+                      )}
                       {status === 'available' ? (
                         <button
                           type="button"
@@ -948,10 +973,80 @@ function TicketPanel({ event }: { event: PublicEvent }) {
               onCategoryChange={setCategoryId}
               selectRef={selectRef}
             />
+            {event.contact_whatsapp && (
+              <div className="promotor-contact">
+                <p className="meta">{t.contactPromotorNote}</p>
+                <a
+                  className="button ghost contact-promotor"
+                  href={`https://wa.me/${event.contact_whatsapp}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.7-4.2A8.5 8.5 0 1 1 20.5 11.5Z" />
+                  </svg>
+                  {t.contactPromotor}
+                </a>
+              </div>
+            )}
           </>
         )}
       </div>
     </section>
+  );
+}
+
+function NotifyForm({ eventId }: { eventId: string }) {
+  const { t } = useLanguage();
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+
+  if (done) return <p className="meta">{t.notificationSaved}</p>;
+  if (!open) {
+    return (
+      <button type="button" className="notify-trigger" onClick={() => setOpen(true)}>
+        {t.setNotification}
+      </button>
+    );
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await setEventNotification(eventId, email);
+      setDone(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.notificationError);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="panel stack checkout">
+      <label>
+        {t.notificationEmailLabel}
+        <input
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          autoComplete="email"
+          required
+        />
+      </label>
+      <button type="submit" disabled={busy}>
+        {busy ? t.processing : t.notificationSubmit}
+      </button>
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }
 

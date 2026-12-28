@@ -9,7 +9,7 @@ Status: draft, sumber rincian endpoint. Ringkasan ada di `docs/architecture.md`;
 - Waktu: ISO 8601 UTC (`2026-12-26T10:00:00.000Z`).
 - Uang: integer rupiah (tanpa desimal).
 - ID: UUID string.
-- Auth: header `Authorization: Bearer <jwt>`. JWT berisi `sub` (user/buyer id) dan `role` (`admin` / `petugas` / `promotor` / `buyer`), ada `exp`. Token hilang/kedaluwarsa/tidak valid → `401`.
+- Auth: Better Auth. Web memakai cookie session httpOnly (`better-auth.session_token`, berisi token session dari database); scanner/API klien boleh memakai header `Authorization: Bearer <token session>` dari respons login. Role ada di tabel `users` (`admin` / `petugas` / `promotor` / `buyer`). Session hilang/kedaluwarsa/dicabut atau akun promotor belum/tidak approved → `401`.
 - Validasi input memakai Zod; input tidak valid → `400` tanpa efek samping.
 - Harga dan total selalu dihitung server; nilai uang dari client diabaikan/ditolak.
 - Endpoint publik (`/auth/login`, `/events*`, `/orders*`, `/webhooks/*`) memakai rate limit; lewat batas → `429`.
@@ -42,17 +42,21 @@ Status: draft, sumber rincian endpoint. Ringkasan ada di `docs/architecture.md`;
 
 Request: `{ "email": "admin@demo.test", "password": "..." }`
 
-Response `200`: `{ "token": "<jwt>", "role": "admin" | "petugas" | "promotor" | "buyer" }`
+Response `200`: `{ "token": "<token session Better Auth>", "role": "admin" | "petugas" | "promotor" | "buyer" }` + header `Set-Cookie` session httpOnly. Token Bearer yang sama juga diterima endpoint terproteksi.
 
 Error: `400 VALIDATION_ERROR`; `401 INVALID_CREDENTIALS` (email tidak ada atau password salah, pesan sama untuk keduanya).
 
-Akun admin dan petugas hanya dibuat lewat seed. Promotor mendaftar lewat endpoint publik dan harus disetujui admin sebelum bisa login. Tidak ada reset password atau refresh token.
+Akun admin dan petugas hanya dibuat lewat seed. Promotor mendaftar lewat endpoint publik dan harus disetujui admin sebelum bisa login. Password hash bcrypt lama di `users.password_hash` dipindahkan otomatis ke `accounts` saat login pertama. Tidak ada reset password atau refresh token.
+
+### POST /auth/logout
+
+Mencabut session aktif (cookie maupun Bearer) di database dan menghapus cookie. Response `204`.
 
 ### POST /auth/register/promotor
 
-Request: `{ "name": "...", "organization": "...", "email": "...", "password": "min 8 karakter" }`
+Request: `{ "name": "...", "organization": "...", "contact_wa": "08xx atau 628xx", "email": "...", "password": "min 8 karakter" }`
 
-Response `201`: `{ "status": "pending" }`. Error: `409 EMAIL_TAKEN`.
+`contact_wa` wajib, dinormalisasi ke format `62...` dan disimpan sebagai kontak CS promotor. Response `201`: `{ "status": "pending" }`. Error: `400 VALIDATION_ERROR` (termasuk nomor WA tidak valid), `409 EMAIL_TAKEN`.
 
 ### POST /auth/login (promotor)
 
@@ -60,15 +64,19 @@ Selain admin/petugas, akun promotor berstatus `approved` bisa login. Promotor `p
 
 ### Magic link pembeli (opsional)
 
-- `POST /auth/magic-link/request` body `{ "email": "..." }` → `202 { "message": "..." }`. Di luar `NODE_ENV=production` menyertakan `dev_link`. Link berlaku 15 menit dan sekali pakai; email dicatat di `email_outbox`.
-- `POST /auth/magic-link/verify` body `{ "token": "..." }` → `200 { "token": "<jwt pembeli>", "buyer": { "id": "uuid", "email": "..." } }`. Error: `400 INVALID_MAGIC_LINK`.
-- `GET /auth/me` (butuh token) → data akun sesuai role (`admin`/`petugas`/`promotor`/`buyer`).
+- `POST /auth/magic-link/request` body `{ "email": "..." }` → `202 { "message": "..." }`. Di luar `NODE_ENV=production` menyertakan `dev_link`. Link Better Auth berlaku 15 menit dan sekali pakai; email dicatat di `email_outbox`. Email milik akun non-pembeli tidak dikirimi link (respons tetap netral).
+- `POST /auth/magic-link/verify` body `{ "token": "..." }` → `200 { "token": "<token session pembeli>", "buyer": { "id": "uuid", "email": "..." } }` + `Set-Cookie` session httpOnly; order guest dengan email sama diklaim ke `buyer_id`. Error: `400 INVALID_MAGIC_LINK`.
+- Akun pembeli disimpan di `users` dengan role `buyer`.
+- `GET /auth/me` (butuh session cookie/Bearer) → data akun sesuai role (`admin`/`petugas`/`promotor`/`buyer`).
 
-### Approval promotor (admin)
+### Approval & keuangan promotor (admin)
 
-- `GET /admin/promoters` → `{ "promoters": [{ id, email, name, organization, status, rejection_reason }] }`.
+- `GET /admin/promoters` → `{ "promoters": [{ id, email, name, organization, status, rejection_reason, commission_percent, gross_revenue, platform_fee, net_revenue, paid_out, balance }] }`.
 - `POST /admin/promoters/:id/approve` → promotor jadi `approved`.
 - `POST /admin/promoters/:id/reject` body `{ "reason": "..." }` → promotor jadi `rejected` dengan alasan.
+- `PATCH /admin/promoters/:id/commission` body `{ "commission_percent": 10 }` (0–100) → mengubah komisi promotor; order yang sudah lunas tidak berubah. Audit: `promotor_commission_update`.
+- `POST /admin/promoters/:id/payouts` body `{ "amount": 100000, "note": "..."? }` → mencatat pencairan manual; `amount` integer > 0 dan tidak boleh melebihi `balance` (`409 INSUFFICIENT_BALANCE`). Response `201 { payout, promoter }`. Audit: `promotor_payout_create`.
+- `GET /admin/promoters/:id/payouts` → `{ "payouts": [{ id, amount, note, created_at, created_by_email }] }` terbaru dulu.
 - Approve/reject tercatat di `audit_logs` (`promotor_approve` / `promotor_reject`).
 
 ### Kelola akun (admin)
@@ -107,13 +115,23 @@ Query opsional: `q` (cari case-insensitive di nama, venue, kota, deskripsi, line
 
 Response `200`: `{ "events": [...], "filters": { "cities": [...], "categories": [...] } }`. `filters` berisi semua opsi dari event tayang (tidak ikut terfilter). Event yang belum published, masih draft, menunggu review, atau ditolak tidak ikut.
 
-Field event publik: `id, name, venue, starts_at, poster_url, description, city, category_label, venue_address, map_url, lineup, schedule, faq, categories`. `faq` array `{ question, answer }` (kosong bila belum ada). Tiap kategori berisi `id, name, price, remaining, sale_windows`; `sale_windows` array `{ id, name, starts_at, ends_at, price }` berurutan waktu.
+Field event publik: `id, name, venue, starts_at, poster_url, contact_whatsapp, description, city, category_label, venue_address, map_url, lineup, schedule, faq, categories`. `contact_whatsapp` berisi nomor CS promotor (format `62...`) atau `null`. `faq` array `{ question, answer }` (kosong bila belum ada). Tiap kategori berisi `id, name, price, remaining, sale_windows`; `sale_windows` array `{ id, name, starts_at, ends_at, price }` berurutan waktu.
 
 ### GET /events/:id
 
 Response `200`: satu objek event dengan bentuk yang sama seperti item di atas, ditambah `server_time` (ISO 8601) untuk hitung mundur.
 
 Error: `404 NOT_FOUND` (tidak ada atau belum approved/published).
+
+### POST /events/:id/notification
+
+Request: `{ "email": "pembeli@example.com" }`.
+
+Mendaftarkan email untuk diberi tahu saat jadwal penjualan event mulai. Email di-trim/lowercase; email sama untuk event sama idempotent.
+
+Response `201`: `{ "ok": true }`.
+
+Error: `400 VALIDATION_ERROR` (email tidak valid), `404 NOT_FOUND` (event tidak ada/belum tayang), `409 NOT_ON_SALE` (event sudah on sale atau tidak punya jadwal penjualan mendatang), `429 RATE_LIMITED` (30/menit per IP).
 
 ## Admin: events dan categories
 
@@ -184,6 +202,7 @@ Semua butuh role `promotor` yang sudah approved. Event promotor lain diperlakuka
 - `GET /promotor/petugas` → `{ "petugas": [{ id, email, name }] }` (hanya role `petugas` approved).
 - `GET /promotor/events/:id/staff` → `{ "staff": [{ id, email, name }] }`.
 - `PUT /promotor/events/:id/staff` body `{ "user_ids": ["uuid", ...] }` → mengganti seluruh daftar petugas event; duplikat diabaikan; selain petugas approved → `400 INVALID_STAFF`. Tercatat di `audit_logs` (`event_staff_update`).
+- `GET /promotor/dashboard?event_id=uuid?` → `{ event_id, commission_percent, totals: { tickets_sold, revenue, platform_fee, promoter_net, check_ins }, payouts: { paid_out, balance }, daily: [{ date, tickets_sold, revenue }] }`. `totals` dan `daily` mengikuti filter event; `payouts` selalu total akun promotor; `commission_percent` tarif aktif promotor.
 
 ## Admin: approval event & staff
 
@@ -212,6 +231,7 @@ Aturan:
 - Diskon `percent` = `floor(harga ? qty ? value / 100)`; `fixed` = `min(value, harga ? qty)`; total minimal 0. `total = harga ? qty ? diskon`. `used_count` naik bersyarat di transaksi yang sama dengan tahan stok.
 - Saat order `pending` kedaluwarsa, stok dan kuota promo dikembalikan. Pembayaran terlambat setelah expired mencoba menahan ulang stok dan kuota promo; bila salah satu tidak tersedia ? `needs_review`.
 - Webhook mencocokkan `gross_amount` dengan `total` yang sudah didiskon.
+- Saat order menjadi `paid`, `platform_fee = floor(total * commission_bps / 10000)` dan `promoter_net = total - platform_fee` disimpan di order; komisi promotor default 10% (`1000` bps). Order lunas lama tidak dipotong (`platform_fee = 0`, `promoter_net = total`).
 - Dalam satu transaksi database:
   `UPDATE categories SET taken = taken + :qty WHERE id = :id AND taken + :qty <= quota`
   lalu buat order `status = pending`, `expires_at = now() + interval '10 minutes'`.
@@ -269,7 +289,7 @@ Semua perubahan status memakai `UPDATE ... WHERE id = :id AND status = :status_s
 
 ### GET /buyer/orders
 
-Auth: role `buyer` (Bearer token hasil magic link). Tanpa token/token salah  `401`; role lain  `403`.
+Auth: role `buyer` (session cookie atau Bearer token hasil magic link). Tanpa token/token salah  `401`; role lain  `403`.
 
 Response `200`: `{ "orders": [{ id, access_token, qty, total, discount, paid_at, event: { id, name, venue, starts_at }, category: { id, name }, tickets: [{ id, seq, qr }] }] }` hanya order `paid` yang `buyer_id`-nya milik pembeli ini, terbaru dulu. QR memakai token bertanda tangan yang sama dengan halaman order.
 
@@ -297,7 +317,7 @@ Query opsional: `actor` (UUID user atau email user, case-insensitive untuk email
 
 Response `200`: `{ "logs": [{ id, actor_user_id, actor_role, actor_email, action, entity_type, entity_id, metadata, created_at }], "total": n }` urut `created_at` turun (lalu `id` turun). `actor_email` dari tabel `users` bila ada. Aktor tidak dikenal -> daftar kosong.
 
-Aksi penting yang dicatat: `admin_login`; `promotor_register`, `promotor_approve`, `promotor_reject`; `event_approve`, `event_reject`, `event_create`, `event_update`, `event_delete`, `event_submit`; `category_create`, `category_update`, `category_delete`; `event_staff_update`; `sale_window_create`, `sale_window_update`, `sale_window_delete`; `promo_create`, `promo_update`, `promo_delete`; `order_resolve`.
+Aksi penting yang dicatat: `admin_login`; `promotor_register`, `promotor_approve`, `promotor_reject`, `promotor_commission_update`, `promotor_payout_create`; `event_approve`, `event_reject`, `event_create`, `event_update`, `event_delete`, `event_submit`; `category_create`, `category_update`, `category_delete`; `event_staff_update`; `sale_window_create`, `sale_window_update`, `sale_window_delete`; `promo_create`, `promo_update`, `promo_delete`; `order_resolve`.
 
 ## Webhook pembayaran
 
@@ -391,6 +411,7 @@ Response selalu `200` untuk hasil scan yang valid diproses:
 | 409 | `PROMO_HAS_ORDERS` | Hapus promo yang sudah punya pesanan |
 | 409 | `INVALID_ORDER_STATE` | Order tidak sedang needs_review |
 | 409 | `STOCK_UNAVAILABLE` | Stok tidak cukup saat resolve mark_paid |
+| 409 | `INSUFFICIENT_BALANCE` | Nominal payout melebihi saldo promotor |
 | 409 | `PROMO_UNAVAILABLE` | Kuota/masa berlaku promo tidak tersedia saat resolve mark_paid |
 | 413 | `PAYLOAD_TOO_LARGE` | File upload melebihi 2 MB |
 | 429 | `RATE_LIMITED` | Lewat batas rate limit |

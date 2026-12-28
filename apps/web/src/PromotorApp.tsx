@@ -3,15 +3,14 @@ import type { FormEvent } from 'react';
 import {
   ApiError,
   createPromotorEvent,
-  getPromotorToken,
+  getMe,
   listPromotorEvents,
   listPromotorPetugas,
   listPromotorStaff,
   login,
+  logout,
   setPromotorStaff,
-  setPromotorToken,
   submitPromotorEvent,
-  tokenRole,
   updatePromotorEvent,
   uploadPoster,
 } from './api';
@@ -36,30 +35,37 @@ function toLocalInput(iso: string) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function promotorToken() {
-  const stored = getPromotorToken();
-  const role = stored ? tokenRole(stored) : null;
-  if (stored && role !== 'promotor' && role !== 'admin') {
-    setPromotorToken(null);
-    return null;
-  }
-  return stored;
-}
-
 export function PromotorApp() {
   const { t } = useLanguage();
-  const [token, setTokenState] = useState(promotorToken);
+  const [role, setRole] = useState<'promotor' | 'admin' | null>(null);
+  const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    let cancelled = false;
+    getMe()
+      .then((me) => {
+        if (cancelled) return;
+        if (me.role === 'promotor' || me.role === 'admin') setRole(me.role);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setChecking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const handleLogout = useCallback(() => {
-    setPromotorToken(null);
-    setTokenState(null);
+    setRole(null);
     setEmail('');
     setPassword('');
     setError('');
+    void logout().catch(() => {});
   }, []);
 
   async function handleLogin(e: FormEvent) {
@@ -71,16 +77,27 @@ export function PromotorApp() {
       if (result.role !== 'promotor' && result.role !== 'admin') {
         throw new Error(t.promotorBadRole);
       }
-      setPromotorToken(result.token);
-      setTokenState(result.token);
+      setRole(result.role);
     } catch (err) {
       setError(err instanceof Error ? err.message : t.promotorLoginError);
+      setChecking(false);
     } finally {
       setBusy(false);
     }
   }
 
-  if (!token) {
+  if (checking) {
+    return (
+      <div id="top" className="site-shell">
+        <SiteHeader />
+        <main className="page narrow auth-page">
+          <p role="status">{t.verifyChecking}</p>
+        </main>
+      </div>
+    );
+  }
+
+  if (!role) {
     return (
       <div id="top" className="site-shell">
         <SiteHeader />
@@ -138,11 +155,11 @@ export function PromotorApp() {
 
   return (
     <div id="top" className="site-shell">
-      <SiteHeader />
-      {tokenRole(token) === 'admin' ? (
-        <Admin key={token} token={token} onLogout={handleLogout} />
+      <SiteHeader hideNav />
+      {role === 'admin' ? (
+        <Admin key={role} token={role} onLogout={handleLogout} />
       ) : (
-        <PromotorDashboard key={token} token={token} onLogout={handleLogout} />
+        <PromotorDashboard key={role} token={role} onLogout={handleLogout} />
       )}
       <SiteFooter />
     </div>

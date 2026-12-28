@@ -1,6 +1,6 @@
-import { hash } from 'bcryptjs';
 import { prisma } from './db.js';
 import './env.js';
+import { setCredentialPassword } from './accounts.js';
 
 function required(name: string): string {
   const value = process.env[name];
@@ -22,12 +22,23 @@ const users = [
 ];
 
 for (const user of users) {
-  const passwordHash = await hash(user.password, 10);
-  await prisma.user.upsert({
+  const saved = await prisma.user.upsert({
     where: { email: user.email },
-    update: { passwordHash, role: user.role, status: 'approved', rejectionReason: null },
-    create: { email: user.email, passwordHash, role: user.role, status: 'approved' },
+    update: {
+      role: user.role,
+      status: 'approved',
+      rejectionReason: null,
+      emailVerified: true,
+      passwordHash: null,
+    },
+    create: {
+      email: user.email,
+      role: user.role,
+      status: 'approved',
+      emailVerified: true,
+    },
   });
+  await setCredentialPassword(saved.id, user.password);
   console.log(`Seed ${user.role}: ${user.email}`);
 }
 
