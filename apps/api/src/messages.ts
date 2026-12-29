@@ -36,6 +36,7 @@ const en: Record<string, string> = {
     'Events under review or already approved cannot be edited by the promoter',
   'Event ini tidak bisa diajukan untuk publish': 'This event cannot be submitted for publishing',
   'File poster harus PNG, JPEG, atau WebP': 'Poster file must be PNG, JPEG, or WebP',
+  'Gagal menyimpan poster ke penyimpanan': 'Failed to store poster',
   'Isi file bukan gambar PNG, JPEG, atau WebP yang valid':
     'File content is not a valid PNG, JPEG, or WebP image',
   'Waktu mulai harus sebelum waktu selesai': 'Start time must be before end time',

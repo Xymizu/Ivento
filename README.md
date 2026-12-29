@@ -25,9 +25,13 @@ Semua pembayaran hanya sandbox. Tidak ada uang sungguhan, refund, atau transfer 
 | [13](docs/specs/2026-12-28-13-notifikasi-penjualan.md) | Tombol "Set notification" & email pengingat saat penjualan dibuka | Selesai |
 | [14](docs/specs/2026-12-28-14-kontak-cs-promotor.md) | Kontak CS WhatsApp promotor di registrasi & detail event | Selesai |
 | [15](docs/specs/2026-12-28-15-komisi-pencairan.md) | Komisi platform per order, pencairan manual, dashboard penghasilan promotor | Selesai |
+| [16](docs/specs/2026-12-28-16-better-auth.md) | Migrasi auth ke Better Auth (session DB + cookie httpOnly) | Selesai |
+| [17](docs/specs/2026-12-28-17-kelola-akun-admin.md) | Kelola akun admin/petugas/promotor dari dashboard admin + audit log | Selesai |
+| [18](docs/specs/2026-12-28-18-hardening-ui-observability.md) | Hardening API (header keamanan, request ID, log JSON, health, shutdown), UI dwibahasa ID/EN, skeleton, halaman 404/500, CI | Selesai |
+| Tambahan | Event unggulan (`featured`), katalog `/events` berpaginasi, preview beranda | Selesai |
 | Deploy | Deploy publik | Belum disiapkan |
 
-Rencana fitur V2 ada di [`PRD.md`](PRD.md) requirement R11-R25 dan [`plan.md`](plan.md). Fase 1-7 sudah jalan: login opsional pembeli via magic link (outbox dev), pendaftaran promotor + approval admin, event milik promotor (draft, upload poster ke disk lokal, ajukan publish, approval/reject admin), penugasan petugas per event, pencarian/filter event, detail lengkap (deskripsi, lineup, jadwal, venue/peta, FAQ, share), hitung mundur berbasis waktu server, jadwal penjualan per kategori dengan harga per tahap, kode promo (percent/fixed, kuota, masa berlaku; kuota kembali saat order kedaluwarsa), e-tiket email ber-QR (outbox dev + retry; gagal kirim tidak membatalkan tiket), halaman "Tiket Saya" dengan klaim order guest lewat email terverifikasi, dashboard penjualan promotor (tiket terjual, pendapatan, grafik harian WIB, check-in) dengan export CSV peserta yang aman dari formula injection, tindak lanjut order `needs_review` oleh admin (`mark_paid`/`cancel` dengan alasan tercatat), dan audit log lengkap dengan filter aktor/aksi/tanggal. Halaman: `/buyer/login`, `/buyer/tickets`, `/promotor`, `/promotor/register`, `/admin`, dan scanner hanya menampilkan event yang ditugaskan ke petugas. Poster tersimpan di `apps/api/uploads/` (bisa diubah lewat `UPLOAD_DIR`).
+Rencana fitur V2 ada di [`PRD.md`](PRD.md) requirement R11-R34 dan [`plan.md`](plan.md). Fase 1-7 sudah jalan: login opsional pembeli via magic link (outbox dev), pendaftaran promotor (dengan kontak WA CS) + approval admin, event milik promotor (draft, upload poster ke disk lokal, ajukan publish, approval/reject admin), penugasan petugas per event, pencarian/filter event, katalog `/events` berpaginasi 9 per halaman, event unggulan (`featured`) yang tampil lebih dulu di beranda/katalog, detail lengkap (deskripsi, lineup, jadwal, venue/peta, FAQ, share, tombol "CS promotor"), hitung mundur berbasis waktu server, tombol "Set notification" + email pengingat saat jadwal penjualan mulai, jadwal penjualan per kategori dengan harga per tahap, kode promo (percent/fixed, kuota, masa berlaku; kuota kembali saat order kedaluwarsa), e-tiket email ber-QR (outbox dev + retry; gagal kirim tidak membatalkan tiket), halaman "Tiket Saya" dengan klaim order guest lewat email terverifikasi, dashboard penjualan promotor (tiket terjual, pendapatan, grafik harian WIB, check-in) dengan export CSV peserta yang aman dari formula injection, komisi platform per order (snapshot saat `paid`) + pencairan manual admin + saldo/penghasilan promotor, tindak lanjut order `needs_review` oleh admin (`mark_paid`/`cancel` dengan alasan tercatat), audit log lengkap dengan filter aktor/aksi/tanggal, kelola akun admin/petugas/promotor (buat, approve, reject dengan alasan), serta auth Better Auth (session cookie httpOnly, bearer token scanner, logout mencabut session). Web dwibahasa ID/EN (pilihan tersimpan di `localStorage`), skeleton loading, dan halaman error 404/500; pesan error API bisa berbahasa Inggris lewat header `Accept-Language: en`. Halaman: `/`, `/events`, `/events/:id`, `/login`, `/buyer/login`, `/buyer/verify`, `/buyer/tickets`, `/promotor`, `/promotor/register`, `/admin`, `/orders/:token`, `/mock-pay/:orderId`, dan scanner hanya menampilkan event yang ditugaskan ke petugas. Poster tersimpan di `apps/api/uploads/` (bisa diubah lewat `UPLOAD_DIR`).
 
 ## Arsitektur
 
@@ -42,11 +46,12 @@ flowchart LR
     API -->|payment_url| Pembeli
 ```
 
-- **`apps/web`**: React + Vite + TypeScript. Halaman publik (`/`, `/events/:id`, `/orders/:token`,
-  `/mock-pay/:orderId`), login pembeli (`/buyer/login`), tiket pembeli (`/buyer/tickets`), dashboard promotor (`/promotor`), dan
-  dashboard admin (`/admin`).
+- **`apps/web`**: React + Vite + TypeScript. Halaman publik (`/`, `/events`, `/events/:id`, `/orders/:token`,
+  `/mock-pay/:orderId`), pilihan login (`/login`), login pembeli (`/buyer/login`, `/buyer/verify`), tiket pembeli (`/buyer/tickets`), dashboard promotor (`/promotor`), dan
+  dashboard admin (`/admin`, termasuk tab Events, Promotor, Earnings, Users, Antrean, Audit). Header publik membaca `/auth/me` untuk menampilkan tautan dashboard sesuai peran yang sedang login. Tersedia pilihan bahasa ID/EN, skeleton loading, serta halaman error 404/500.
 - **`apps/api`**: Express + Zod + Prisma + PostgreSQL + Better Auth (session cookie httpOnly di web, bearer token untuk scanner). Harga dan total dihitung di server. Stok dan
-  status tiket hanya diubah lewat `UPDATE ... WHERE` bersyarat.
+  status tiket hanya diubah lewat `UPDATE ... WHERE` bersyarat. Header keamanan, `X-Request-Id`, log JSON, `/healthz`, `/readyz`, batas body 256 KB, dan graceful shutdown tersedia di semua environment.
+- **CI**: `.github/workflows/ci.yml` menjalankan migrasi PostgreSQL 18, lint, typecheck, test API, build web, lalu `flutter analyze` dan `flutter test` untuk scanner.
 - **`apps/scanner`**: Flutter Android. Login petugas, pilih event, isi gate, scan QR, layar hasil
   penuh warna (hijau "Masuk", merah "Sudah dipakai" dengan jam & gate, merah "Tidak valid", merah
   "Tidak ada koneksi").
@@ -59,10 +64,11 @@ Detail kontrak API: [`docs/api-contract.md`](docs/api-contract.md). Keputusan ar
 
 ```text
 apps/api/        REST API, Prisma schema + migrasi, seed, test
-apps/web/        halaman pembeli dan dashboard admin
+apps/web/        halaman publik/pembeli, dashboard promotor & admin, i18n ID/EN
 apps/scanner/    aplikasi Flutter petugas (Android)
 load-test/       skrip k6
 docs/            arsitektur, kontrak API, spec fitur, screenshot
+.github/         workflow CI (API, web, scanner)
 ```
 
 ## Menjalankan lokal
@@ -73,7 +79,7 @@ Prasyarat: Node.js 22+, PostgreSQL 18 lokal, JDK + Android SDK untuk build scann
 npm install
 cp .env.example .env    # isi DATABASE_URL, JWT_SECRET (secret Better Auth), TICKET_SIGNING_PRIVATE_KEY, dll
 npm run db:migrate && npm run seed
-npm run seed:demo       # opsional: 4 event dummy + poster SVG (ditandai [DUMMY])
+npm run seed:demo       # opsional: event dummy + poster lokal (ditandai [DUMMY]) + akun promotor dummy
 npm run dev             # API :3000 dan web :5173
 ```
 
@@ -89,8 +95,14 @@ Variabel penting di `.env` (nama lengkap ada di `.env.example`):
 - `PAYMENT_MODE`: `mock` (tanpa Midtrans) atau `midtrans` (butuh `MIDTRANS_SERVER_KEY` dan `MIDTRANS_SIGNATURE_KEY`).
 - `MIDTRANS_SIGNATURE_KEY`: key verifikasi signature webhook; kalau kosong fallback ke `MIDTRANS_SERVER_KEY`.
 - `RATE_LIMIT_DISABLED=true` hanya untuk load test.
+- `TRUST_PROXY=true` bila API berada di balik reverse proxy tepercaya (rate limit memakai IP klien).
 - `HOST` default `0.0.0.0`; `PORT` default `3000`.
-- `UPLOAD_DIR` (opsional): folder poster upload; default `uploads` relatif terhadap proses API (`apps/api/uploads`).
+- `UPLOAD_DIR` (opsional): folder poster upload lokal; default `uploads` relatif terhadap proses API (`apps/api/uploads`).
+- `STORAGE_DRIVER`: `local` (default, pakai `UPLOAD_DIR`) atau `r2` (Cloudflare R2; wajib isi `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`). Poster disimpan di prefix `posters/` dan disajikan API lewat `GET /media/posters/<uuid>.<ext>` (tidak butuh public access bucket / domain publik R2).
+- `EXPIRY_JOB_INTERVAL_MS` (opsional): interval job kedaluwarsa/email/pengingat, default 30000 ms.
+- `DB_POOL_MAX`, `DB_POOL_IDLE_TIMEOUT_MS`, `DB_CONNECTION_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS` (opsional): batas pool koneksi PostgreSQL dan timeout query.
+- `SEED_ADMIN_*`, `SEED_PETUGAS_*`, `SEED_DUMMY_PROMOTOR_PASSWORD`: kredensial seed lokal (`npm run seed` / `npm run seed:demo`).
+- Health check: `GET /healthz` (liveness) dan `GET /readyz` (cek koneksi DB, `503` bila DB tidak siap). Server menutup koneksi HTTP dan DB dengan rapi saat `SIGTERM`/`SIGINT` (batas paksa 10 detik).
 
 Alur demo:
 
@@ -123,13 +135,13 @@ npm run lint && npm run typecheck && npm test && npm run build
 cd apps/scanner && flutter analyze && flutter test
 ```
 
-Hasil terakhir (27 Desember 2026):
+Hasil terakhir (28 Desember 2026):
 
 | Pemeriksaan | Hasil |
 |---|---|
 | `npm run lint` | lulus |
 | `npm run typecheck` | lulus (api + web) |
-| `npm test` | 38/38 subtest API lulus, termasuk resolve `needs_review` (sukses/gagal stok-promo rollback/resolve paralel) & audit log admin/promotor, dashboard penjualan & CSV peserta (agregasi paid, harian WIB, IDOR, escaping formula), e-tiket email idempoten/gagal kirim/pembayaran terlambat, klaim & otorisasi "Tiket Saya", jadwal penjualan & promo (harga tahap, diskon, promo habis/kedaluwarsa, checkout bersamaan, kuota kembali saat expired, bayar terlambat ? `needs_review`, webhook total diskon), filter/pencarian & detail event + `server_time`, auth/approval promotor, magic link, IDOR & approval event, upload poster, penugasan petugas & otorisasi scan, scan paralel, tiket QR diubah, batas kuota, kedaluwarsa order, dan regresi timezone `expires_at` |
+| `npm test` | 49/49 subtest API lulus, termasuk kelola akun admin/petugas/promotor (buat, approve/reject, tolak akun sendiri, akses non-admin, audit), health check + header keamanan + `X-Request-Id`, pesan error ID/EN, resolve `needs_review` (sukses/gagal stok-promo rollback/resolve paralel) & audit log admin/promotor, dashboard penjualan & CSV peserta (agregasi paid, harian WIB, IDOR, escaping formula), komisi platform & pencairan (snapshot fee, ubah tarif, overdraw, payout paralel, saldo dashboard, otorisasi), notifikasi penjualan (validasi, idempotensi, penolakan saat on sale, job kirim sekali), e-tiket email idempoten/gagal kirim/pembayaran terlambat, klaim & otorisasi "Tiket Saya", jadwal penjualan & promo (harga tahap, diskon, promo habis/kedaluwarsa, checkout bersamaan, kuota kembali saat expired, bayar terlambat ? `needs_review`, webhook total diskon), katalog berpaginasi + event unggulan + filter/pencarian & detail event + `server_time`, auth Better Auth/approval promotor/kontak WA CS, magic link, IDOR & approval event, upload poster, penugasan petugas & otorisasi scan, scan paralel, tiket QR diubah, batas kuota, kedaluwarsa order, dan regresi timezone `expires_at` |
 | `npm run build` | lulus (tsc + vite build) |
 | `flutter analyze` | no issues found |
 | `flutter test` | 12/12 lulus (layar hasil 5, klien API 7) |
@@ -198,7 +210,9 @@ HP/emulator Android yang bisa menjalankan kamera.
 
 Belum disiapkan. Saat deploy nanti, `apps/web` perlu di-build
 (`npm run build`) dan disajikan dengan fallback SPA ke `index.html`, request API diteruskan ke
-`apps/api` di port 3000, serta `APP_BASE_URL` diisi URL publik HTTPS.
+`apps/api` di port 3000, serta `APP_BASE_URL` diisi URL publik HTTPS. Endpoint `/mock-pay/:orderId`
+hanya aktif saat `PAYMENT_MODE=mock` (404 di mode Midtrans). CI di `.github/workflows/ci.yml` sudah
+menjalankan migrasi, lint, typecheck, test, build, dan pemeriksaan scanner pada push/PR.
 
 ## Catatan teknis penting
 
@@ -214,7 +228,13 @@ Belum disiapkan. Saat deploy nanti, `apps/web` perlu di-build
 - **Webhook Midtrans**: verifikasi SHA512 `order_id+status_code+gross_amount+MIDTRANS_SIGNATURE_KEY`, nominal
   dicocokkan, idempoten. Pembayaran yang datang setelah order kedaluwarsa menjadi `paid` (stok
   masih ada) atau `needs_review` (stok sudah habis).
-- **Job kedaluwarsa** berjalan di proses API tiap 30 detik. Untuk skala ini satu instance cukup.
+- **Job kedaluwarsa** berjalan di proses API tiap 30 detik. Untuk skala ini satu instance cukup. Job lain: pengiriman ulang email outbox dan pengingat penjualan (`event_notifications`).
+- **Auth**: Better Auth menyimpan session di tabel `sessions`; web memakai cookie httpOnly (`credentials: 'include'`) dan scanner memakai bearer token. Logout menghapus session di DB, jadi cookie/token lama langsung 401.
+- **Komisi**: `platform_fee` dan `promoter_net` di-snapshot di order saat menjadi `paid`; perubahan `users.commission_bps` hanya berlaku untuk order berikutnya. Payout dicatat admin di `promoter_payouts` dengan cek saldo bersyarat agar dua payout bersamaan tidak overdraw.
+- **Event unggulan**: flag `events.featured`; daftar publik diurutkan `featured DESC, starts_at ASC` dan dipaginasi (`page`, `limit` maks 24, default daftar penuh untuk kompatibilitas).
+- **Kelola akun**: admin bisa membuat akun `admin`/`petugas`/`promotor` (langsung approved), approve/reject akun dengan alasan (reject akun sendiri `409 CANNOT_MODIFY_SELF`); semua tercatat di audit log (`user_create`, `user_approve`, `user_reject`).
+- **Bahasa**: web punya sakelar ID/EN yang disimpan di `localStorage` (`ivento-lang`); API menerjemahkan `message` error ke Inggris bila `Accept-Language` diawali `en` (kode error tetap sama).
+- **Keamanan & observabilitas**: setiap respons API membawa `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Resource-Policy`, dan `X-Request-Id` (diteruskan dari header atau dibuat UUID). Request log dan error log berbentuk JSON dengan `requestId`; body JSON dibatasi 256 KB; `/uploads` disajikan tanpa direktori/dotfile.
 
 ## Belum selesai / risiko yang perlu diketahui
 

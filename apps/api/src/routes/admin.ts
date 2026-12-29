@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { hash } from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -8,7 +8,7 @@ import { logAudit } from '../audit.js';
 import { AppError, parse } from '../errors.js';
 import { detailData, eventDetailFields, toDetailFields } from '../eventDetails.js';
 import { getEventStaff, listPetugas, replaceEventStaff } from '../staff.js';
-import { posterUrlSchema } from '../uploads.js';
+import { MAX_POSTER_BYTES, posterUrlSchema, storePosterUpload } from '../uploads.js';
 import { resolveNeedsReview } from '../orders.js';
 
 const router = Router();
@@ -35,6 +35,7 @@ type EventRow = {
   startsAt: Date;
   posterUrl: string | null;
   published: boolean;
+  featured: boolean;
   status: string;
   publishedAt: Date | null;
   rejectionReason: string | null;
@@ -69,6 +70,7 @@ function toAdminEvent(event: EventRow) {
     starts_at: event.startsAt.toISOString(),
     poster_url: event.posterUrl,
     published: event.published,
+    featured: event.featured,
     status: event.status,
     published_at: event.publishedAt?.toISOString() ?? null,
     rejection_reason: event.rejectionReason,
@@ -84,6 +86,7 @@ const eventFields = {
   starts_at: z.string().datetime({ offset: true }),
   poster_url: posterUrlSchema,
   published: z.boolean(),
+  featured: z.boolean(),
 };
 const optionalDetail = {
   description: eventDetailFields.description.optional(),
@@ -101,11 +104,21 @@ const createEventSchema = z.object({
   starts_at: eventFields.starts_at,
   poster_url: eventFields.poster_url.optional(),
   published: eventFields.published.optional(),
+  featured: eventFields.featured.optional(),
   ...optionalDetail,
 });
 const patchEventSchema = z.object({ ...eventFields, ...optionalDetail }).partial();
 
 const eventStatusSchema = z.enum(['draft', 'pending_review', 'approved', 'rejected']);
+
+router.post(
+  '/admin/upload/poster',
+  express.raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: MAX_POSTER_BYTES }),
+  async (req, res) => {
+    const saved = await storePosterUpload(req.body, req.headers['content-type'], req.user!.id);
+    res.status(201).json(saved);
+  },
+);
 
 router.get('/admin/events', async (req, res) => {
   let status: z.infer<typeof eventStatusSchema> | undefined;
@@ -132,6 +145,7 @@ router.post('/admin/events', async (req, res) => {
       startsAt: new Date(body.starts_at),
       posterUrl: body.poster_url ?? null,
       published,
+      featured: body.featured ?? false,
       status: published ? 'approved' : 'draft',
       publishedAt: published ? new Date() : null,
       ...detailData(body),
@@ -144,7 +158,7 @@ router.post('/admin/events', async (req, res) => {
     action: 'event_create',
     entityType: 'event',
     entityId: event.id,
-    metadata: { name: event.name, published: event.published },
+    metadata: { name: event.name, published: event.published, featured: event.featured },
   });
   res.status(201).json(toAdminEvent(event));
 });
@@ -165,6 +179,7 @@ router.patch('/admin/events/:id', async (req, res) => {
       startsAt: body.starts_at ? new Date(body.starts_at) : undefined,
       posterUrl: body.poster_url,
       published: body.published,
+      featured: body.featured,
       ...detailData(body),
       ...(body.published !== undefined
         ? {

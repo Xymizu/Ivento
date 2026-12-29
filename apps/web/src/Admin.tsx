@@ -16,14 +16,17 @@ import {
   rejectEvent,
   rejectPromoter,
   updatePromoterCommission,
+  uploadPoster,
 } from './api';
 import type { AdminEvent, AdminUser, Promoter, PromoterPayout } from './api';
 import { AdminAuditLog } from './AdminAuditLog';
 import { AdminNeedsReview } from './AdminNeedsReview';
 import { EventCard } from './EventCard';
+import { PosterFileInput } from './PosterFileInput';
 import { DashboardLayout } from './SiteChrome';
 import { formatters, useLanguage } from './i18n';
 import type { Copy } from './i18n';
+import { ListSkeleton } from './Skeleton';
 
 type Props = { token: string; onLogout: () => void };
 type AdminTab = 'event' | 'promotor' | 'earnings' | 'users' | 'antrean' | 'audit';
@@ -144,7 +147,7 @@ export function Admin({ token, onLogout }: Props) {
                 </button>
               </div>
             ) : events === null ? (
-              <p role="status">{t.loadingEvents}</p>
+              <ListSkeleton label={t.loadingEvents} rows={3} />
             ) : events.length === 0 ? (
               <p className="empty">{t.noEventsFormHint}</p>
             ) : selectedEvent ? (
@@ -348,12 +351,12 @@ function AdminEarnings({
           {error}
         </p>
       ) : promoters === null ? (
-        <p role="status">{t.loadingPromoters}</p>
+        <ListSkeleton label={t.loadingPromoters} rows={3} />
       ) : promoters.length === 0 ? (
         <p className="empty">{t.noPromoterRegistrations}</p>
       ) : (
         <>
-          <div className="stat-grid">
+          <div className="stat-grid earnings-grid">
             <div className="stat-card">
               <span className="meta">{t.totalGrossLabel}</span>
               <strong>{fmt.price(totals.gross)}</strong>
@@ -490,7 +493,7 @@ function PromoterApprovals({
         </p>
       )}
       {promoters === null ? (
-        <p role="status">{t.loadingPromoters}</p>
+        <ListSkeleton label={t.loadingPromoters} rows={3} />
       ) : promoters.length === 0 ? (
         <p className="empty">{t.noPromoterRegistrations}</p>
       ) : (
@@ -736,7 +739,7 @@ function PromoterFinance({
           </button>
           {historyOpen &&
             (payouts === null ? (
-              <p className="meta">{t.loadingPayouts}</p>
+              <ListSkeleton label={t.loadingPayouts} rows={1} />
             ) : payouts.length === 0 ? (
               <p className="meta">{t.payoutHistoryEmpty}</p>
             ) : (
@@ -929,7 +932,7 @@ function AdminUsers({
         </p>
       )}
       {users === null ? (
-        <p role="status">{t.loadingUsers}</p>
+        <ListSkeleton label={t.loadingUsers} rows={3} />
       ) : internalUsers.length === 0 ? (
         <p className="empty">{t.noInternalUsers}</p>
       ) : (
@@ -1066,7 +1069,7 @@ function EventApprovals({
         </p>
       )}
       {events === null ? (
-        <p role="status">{t.loadingEventQueue}</p>
+        <ListSkeleton label={t.loadingEventQueue} rows={3} />
       ) : events.length === 0 ? (
         <p className="empty">{t.noPendingEvents}</p>
       ) : (
@@ -1136,8 +1139,23 @@ function CreateEventForm({ token, describeError, onCreated }: CreateProps) {
   const [startsAt, setStartsAt] = useState('');
   const [posterUrl, setPosterUrl] = useState('');
   const [published, setPublished] = useState(false);
+  const [featured, setFeatured] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
+
+  async function pickPoster(file: File | undefined) {
+    if (!file) return;
+    setUploadBusy(true);
+    setError('');
+    try {
+      setPosterUrl((await uploadPoster(token, file)).url);
+    } catch (err) {
+      setError(describeError(err, t.uploadPosterError));
+    } finally {
+      setUploadBusy(false);
+    }
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -1150,6 +1168,7 @@ function CreateEventForm({ token, describeError, onCreated }: CreateProps) {
         starts_at: new Date(startsAt).toISOString(),
         poster_url: posterUrl.trim() || null,
         published,
+        featured,
       });
       onCreated(created);
       setName('');
@@ -1157,6 +1176,7 @@ function CreateEventForm({ token, describeError, onCreated }: CreateProps) {
       setStartsAt('');
       setPosterUrl('');
       setPublished(false);
+      setFeatured(false);
     } catch (err) {
       setError(describeError(err, t.createEventError));
     } finally {
@@ -1185,9 +1205,33 @@ function CreateEventForm({ token, describeError, onCreated }: CreateProps) {
             required
           />
         </label>
-        <label>
+        <div className="poster-upload">
+          <PosterFileInput
+            label={t.posterLabel}
+            hint={t.posterHint}
+            posterUrl={posterUrl}
+            onPick={(file) => void pickPoster(file)}
+            disabled={uploadBusy}
+          />
+          {posterUrl && (
+            <img
+              className="poster-preview"
+              src={posterUrl}
+              alt={t.posterPreviewAlt}
+              width={1200}
+              height={900}
+            />
+          )}
+        </div>
+        <label className="span-2">
           {t.posterUrlLabel}
-          <input type="url" value={posterUrl} onChange={(e) => setPosterUrl(e.target.value)} />
+          <input
+            type="text"
+            inputMode="url"
+            placeholder="https://..."
+            value={posterUrl}
+            onChange={(e) => setPosterUrl(e.target.value)}
+          />
         </label>
         <label className="check">
           <input
@@ -1197,9 +1241,17 @@ function CreateEventForm({ token, describeError, onCreated }: CreateProps) {
           />
           {t.visibleImmediately}
         </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={featured}
+            onChange={(e) => setFeatured(e.target.checked)}
+          />
+          {t.featureEvent}
+        </label>
         <div className="actions">
-          <button type="submit" disabled={busy}>
-            {busy ? t.saving : t.createEventButton}
+          <button type="submit" disabled={busy || uploadBusy}>
+            {busy ? t.saving : uploadBusy ? t.uploadingPoster : t.createEventButton}
           </button>
         </div>
       </form>

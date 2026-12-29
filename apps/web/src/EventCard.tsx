@@ -7,9 +7,11 @@ import {
   deleteEvent,
   updateCategory,
   updateEvent,
+  uploadPoster,
 } from './api';
 import type { AdminCategory, AdminEvent } from './api';
 import { EventDetailFields } from './EventDetailFields';
+import { PosterFileInput } from './PosterFileInput';
 import { detailFormFromEvent, detailFormPayload } from './eventDetailForm';
 import type { EventDetailForm } from './eventDetailForm';
 import { useLanguage } from './i18n';
@@ -38,10 +40,25 @@ export function EventCard({ token, event, describeError, onChanged, onDeleted }:
   const [startsAt, setStartsAt] = useState(toLocalInput(event.starts_at));
   const [posterUrl, setPosterUrl] = useState(event.poster_url ?? '');
   const [published, setPublished] = useState(event.published);
+  const [featured, setFeatured] = useState(event.featured);
   const [detail, setDetail] = useState<EventDetailForm>(() => detailFormFromEvent(event));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
   const idPrefix = `event-${event.id}`;
+
+  async function pickPoster(file: File | undefined) {
+    if (!file) return;
+    setUploadBusy(true);
+    setError('');
+    try {
+      setPosterUrl((await uploadPoster(token, file)).url);
+    } catch (err) {
+      setError(describeError(err, t.uploadPosterError));
+    } finally {
+      setUploadBusy(false);
+    }
+  }
 
   useEffect(() => {
     setName(event.name);
@@ -49,6 +66,7 @@ export function EventCard({ token, event, describeError, onChanged, onDeleted }:
     setStartsAt(toLocalInput(event.starts_at));
     setPosterUrl(event.poster_url ?? '');
     setPublished(event.published);
+    setFeatured(event.featured);
     setDetail(detailFormFromEvent(event));
   }, [event]);
 
@@ -58,6 +76,7 @@ export function EventCard({ token, event, describeError, onChanged, onDeleted }:
     try {
       const saved = await action();
       setPublished(saved.published);
+      setFeatured(saved.featured);
       onChanged(saved);
     } catch (err) {
       setError(describeError(err, fallback));
@@ -76,6 +95,7 @@ export function EventCard({ token, event, describeError, onChanged, onDeleted }:
           starts_at: new Date(startsAt).toISOString(),
           poster_url: posterUrl.trim() || null,
           published,
+          featured,
           ...detailFormPayload(detail),
         }),
       t.saveEventError,
@@ -162,9 +182,33 @@ export function EventCard({ token, event, describeError, onChanged, onDeleted }:
                 required
               />
             </label>
+            <div className="span-2 poster-upload">
+              <PosterFileInput
+                label={t.replacePoster}
+                hint={t.posterHint}
+                posterUrl={posterUrl}
+                onPick={(file) => void pickPoster(file)}
+                disabled={uploadBusy}
+              />
+              {posterUrl && (
+                <img
+                  className="poster-preview"
+                  src={posterUrl}
+                  alt={t.posterAlt(event.name)}
+                  width={1200}
+                  height={900}
+                />
+              )}
+            </div>
             <label className="span-2">
               {t.posterUrlLabel}
-              <input type="url" value={posterUrl} onChange={(e) => setPosterUrl(e.target.value)} />
+              <input
+                type="text"
+                inputMode="url"
+                placeholder="https://..."
+                value={posterUrl}
+                onChange={(e) => setPosterUrl(e.target.value)}
+              />
             </label>
           </div>
         </fieldset>
@@ -177,14 +221,32 @@ export function EventCard({ token, event, describeError, onChanged, onDeleted }:
           />
           {t.visibleToBuyers}
         </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={featured}
+            onChange={(e) => setFeatured(e.target.checked)}
+          />
+          {t.featureEvent}
+        </label>
         <div className="actions">
-          <button type="submit" disabled={busy}>
-            {busy ? t.processing : t.saveEvent}
+          <button type="submit" disabled={busy || uploadBusy}>
+            {busy ? t.processing : uploadBusy ? t.uploadingPoster : t.saveEvent}
           </button>
-          <button type="button" className="ghost" onClick={togglePublished} disabled={busy}>
+          <button
+            type="button"
+            className="ghost"
+            onClick={togglePublished}
+            disabled={busy || uploadBusy}
+          >
             {event.published ? t.hideEvent : t.publishEvent}
           </button>
-          <button type="button" className="danger" onClick={remove} disabled={busy}>
+          <button
+            type="button"
+            className="danger"
+            onClick={remove}
+            disabled={busy || uploadBusy}
+          >
             {t.deleteEventButton}
           </button>
         </div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { downloadParticipantsCsv, getPromotorDashboard } from './api';
 import type { PromotorDashboard, PromotorEvent } from './api';
 import { formatters, useLanguage } from './i18n';
+import { StatsSkeleton } from './Skeleton';
 
 export function PromotorDashboardStats({
   token,
@@ -91,7 +92,7 @@ export function PromotorDashboardStats({
           </p>
         )}
         {!data && !error ? (
-          <p role="status">{t.loadingDashboard}</p>
+          <StatsSkeleton label={t.loadingDashboard} />
         ) : (
           data && (
             <>

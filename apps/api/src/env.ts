@@ -9,6 +9,10 @@ const truthy = z
   .default('false')
   .transform((v) => v === 'true');
 
+// Nilai kosong di .env (mis. R2_* saat driver masih local) dianggap belum diisi.
+const emptyAsUndefined = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (v === '' ? undefined : v), schema);
+
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
   PORT: z.coerce.number().int().positive().default(3000),
@@ -22,6 +26,27 @@ const schema = z.object({
   RATE_LIMIT_DISABLED: truthy,
   TRUST_PROXY: truthy,
   EXPIRY_JOB_INTERVAL_MS: z.coerce.number().int().positive().default(30000),
+  DB_POOL_MAX: z.coerce.number().int().positive().default(10),
+  DB_POOL_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
+  DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
+  STORAGE_DRIVER: z.enum(['local', 'r2']).default('local'),
+  R2_ACCOUNT_ID: emptyAsUndefined(z.string().min(1).optional()),
+  R2_BUCKET: emptyAsUndefined(z.string().min(1).optional()),
+  R2_ACCESS_KEY_ID: emptyAsUndefined(z.string().min(1).optional()),
+  R2_SECRET_ACCESS_KEY: emptyAsUndefined(z.string().min(1).optional()),
+}).superRefine((data, ctx) => {
+  if (data.STORAGE_DRIVER !== 'r2') return;
+  for (const field of [
+    'R2_ACCOUNT_ID',
+    'R2_BUCKET',
+    'R2_ACCESS_KEY_ID',
+    'R2_SECRET_ACCESS_KEY',
+  ] as const) {
+    if (!data[field]) {
+      ctx.addIssue({ code: 'custom', path: [field], message: 'Wajib diisi saat STORAGE_DRIVER=r2' });
+    }
+  }
 });
 
 const parsed = schema.safeParse(process.env);

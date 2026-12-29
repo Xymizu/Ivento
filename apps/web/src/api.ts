@@ -88,6 +88,7 @@ export type AdminEvent = EventDetails & {
   starts_at: string;
   poster_url: string | null;
   published: boolean;
+  featured: boolean;
   status: EventStatus;
   published_at: string | null;
   rejection_reason: string | null;
@@ -106,7 +107,7 @@ export type SaleWindow = {
 
 export type PromotorCategory = AdminCategory & { sale_windows: SaleWindow[] };
 
-export type PromotorEvent = Omit<AdminEvent, 'promoter' | 'categories'> & {
+export type PromotorEvent = Omit<AdminEvent, 'promoter' | 'categories' | 'featured'> & {
   categories: PromotorCategory[];
 };
 
@@ -150,6 +151,7 @@ export type EventInput = Partial<EventDetailInput> & {
   starts_at: string;
   poster_url: string | null;
   published: boolean;
+  featured?: boolean;
 };
 
 export type PromotorEventInput = Partial<EventDetailInput> & {
@@ -181,6 +183,7 @@ export type PublicEvent = EventDetails & {
   venue: string;
   starts_at: string;
   poster_url: string | null;
+  featured: boolean;
   contact_whatsapp: string | null;
   server_time?: string;
   categories: PublicCategory[];
@@ -192,9 +195,21 @@ export type PublicEventFilters = {
   category?: string;
   date_from?: string;
   date_to?: string;
+  page?: number;
+  limit?: number;
 };
 
 export type PublicEventMeta = { cities: string[]; categories: string[] };
+
+export type PublicEventsResponse = {
+  events: PublicEvent[];
+  filters: PublicEventMeta;
+  server_time: string;
+  page: number;
+  page_size: number;
+  total: number;
+  total_pages: number;
+};
 
 export type OrderStatus = 'pending' | 'paid' | 'expired' | 'needs_review';
 
@@ -254,13 +269,10 @@ export const mockPay = (orderId: string) =>
 export async function listPublicEvents(filters: PublicEventFilters = {}) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
-    if (value) params.set(key, value);
+    if (value !== undefined && value !== '') params.set(key, String(value));
   }
   const query = params.toString();
-  return request<{ events: PublicEvent[]; filters: PublicEventMeta; server_time: string }>(
-    'GET',
-    query ? `/events?${query}` : '/events',
-  );
+  return request<PublicEventsResponse>('GET', query ? `/events?${query}` : '/events');
 }
 
 export const getPublicEvent = (id: string) =>
@@ -375,8 +387,8 @@ export const updatePromotorEvent = (
 export const submitPromotorEvent = (token: string, id: string) =>
   request<PromotorEvent>('POST', `/promotor/events/${id}/submit`, undefined, token);
 
-export async function uploadPoster(_token: string, file: File) {
-  const res = await fetch('/promotor/upload/poster', {
+export async function uploadPoster(token: string, file: File) {
+  const res = await fetch(token === 'admin' ? '/admin/upload/poster' : '/promotor/upload/poster', {
     method: 'POST',
     credentials: 'include',
     headers: { ...langHeader(), 'Content-Type': file.type },

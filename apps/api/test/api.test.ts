@@ -15,6 +15,7 @@ process.env.MIDTRANS_SERVER_KEY = 'test-server-key';
 process.env.MIDTRANS_SIGNATURE_KEY = 'test-signature-key';
 process.env.RATE_LIMIT_DISABLED = 'true';
 process.env.APP_BASE_URL = 'http://localhost:3000';
+process.env.NODE_ENV = 'test';
 
 const { hash } = await import('bcryptjs');
 const { app } = await import('../src/app.js');
@@ -383,6 +384,19 @@ test('kedaluwarsa: job mengembalikan stok sekali, bayar terlambat terbit tiket a
   );
   assert.equal(await prisma.ticket.count({ where: { orderId: row2.id } }), 0);
   assert.equal((await prisma.category.findUniqueOrThrow({ where: { id: cat2 } })).taken, 1);
+});
+
+test('health: /healthz, /readyz, header keamanan, dan request id', async () => {
+  const health = await fetch(`${baseUrl}/healthz`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: 'ok' });
+  assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(health.headers.get('x-frame-options'), 'DENY');
+  assert.ok(health.headers.get('x-request-id'));
+
+  const ready = await fetch(`${baseUrl}/readyz`);
+  assert.equal(ready.status, 200);
+  assert.deepEqual(await ready.json(), { status: 'ready' });
 });
 
 test('admin: event/kategori yang sudah punya pesanan tidak bisa dihapus', async () => {

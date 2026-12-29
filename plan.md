@@ -1,6 +1,8 @@
 # Plan: Pengembangan V2 Ivento
 
-Status: Draft, belum disetujui. Sumber scope: `PRD.md` requirement R11-R25. Aturan kerja: `AGENTS.md`.
+Status: Fase 0-7 selesai; fase 8 (hardening/verifikasi) berjalan dan fase 9 (deploy) ditunda. Sumber scope: `PRD.md` requirement R11-R31. Aturan kerja: `AGENTS.md`.
+
+Catatan implementasi (2026-12-28): selain fase 1-7, sudah dikerjakan perluasan di luar rencana awal: "Set notification" + email pengingat penjualan (`docs/specs/2026-12-28-13-notifikasi-penjualan.md`), kontak CS WhatsApp promotor (`14-kontak-cs-promotor.md`), komisi platform + pencairan manual + dashboard penghasilan (`15-komisi-pencairan.md`), migrasi auth ke Better Auth (`16-better-auth.md`), kelola akun admin/petugas/promotor (`17-kelola-akun-admin.md`), hardening API/UI + bahasa ID/EN + CI (`18-hardening-ui-observability.md`), serta event unggulan (`featured`) dan katalog `/events` berpaginasi. Fase 9 (deploy publik) belum dijalankan.
 
 ## Prinsip pengerjaan
 
@@ -187,6 +189,7 @@ Risiko: penanganan `needs_review` menyentuh stok dan tiket — wajib test konkur
 
 - Update `docs/architecture.md`, `docs/api-contract.md`, spec, README, dan `.env.example` untuk variabel baru (secret email/Google/storage).
 - Test API: approval/otorisasi promotor, filter, jadwal/promo, email idempoten, dashboard/CSV, needs_review, audit log, regresi V1 (guest checkout, scan, webhook).
+- Hardening API/UI: header keamanan, `X-Request-Id`, log JSON, `/healthz` + `/readyz`, graceful shutdown, batas pool/query DB, skeleton loading, halaman 404/500, bahasa ID/EN, kelola akun admin, CI GitHub Actions.
 - Load test ulang alur checkout dengan jadwal/promo.
 - Review diff per task; pastikan tidak ada secret ter-commit.
 

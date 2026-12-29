@@ -22,6 +22,7 @@ type EventRow = {
   venue: string;
   startsAt: Date;
   posterUrl: string | null;
+  featured: boolean;
   promoter: { contactWa: string | null } | null;
   categories: CategoryRow[];
 } & Parameters<typeof toDetailFields>[0];
@@ -33,6 +34,7 @@ function toPublicEvent(event: EventRow) {
     venue: event.venue,
     starts_at: event.startsAt.toISOString(),
     poster_url: event.posterUrl,
+    featured: event.featured,
     contact_whatsapp: event.promoter?.contactWa ?? null,
     ...toDetailFields(event),
     categories: event.categories.map((c) => ({
@@ -58,6 +60,8 @@ const listQuerySchema = z
     category: z.string().trim().min(1).max(120).optional(),
     date_from: z.string().datetime({ offset: true }).optional(),
     date_to: z.string().datetime({ offset: true }).optional(),
+    page: z.coerce.number().int().positive().optional(),
+    limit: z.coerce.number().int().positive().max(24).optional(),
   })
   .refine(
     (v) => !v.date_from || !v.date_to || new Date(v.date_from) <= new Date(v.date_to),
@@ -94,14 +98,19 @@ router.get('/events', limiter(1200), async (req, res) => {
         }
       : {}),
   };
-  const [events, meta] = await Promise.all([
+  const paginated = query.page !== undefined || query.limit !== undefined;
+  const page = query.page ?? 1;
+  const limit = query.limit ?? 9;
+  const [total, events, meta] = await Promise.all([
+    prisma.event.count({ where }),
     prisma.event.findMany({
       where,
       include: {
         promoter: { select: { contactWa: true } },
         categories: { include: { saleWindows: { orderBy: { startsAt: 'asc' } } } },
       },
-      orderBy: { startsAt: 'asc' },
+      orderBy: [{ featured: 'desc' }, { startsAt: 'asc' }],
+      ...(paginated ? { skip: (page - 1) * limit, take: limit } : {}),
     }),
     prisma.event.findMany({
       where: publicWhere,
@@ -118,6 +127,10 @@ router.get('/events', limiter(1200), async (req, res) => {
     events: events.map(toPublicEvent),
     filters: { cities, categories },
     server_time: new Date().toISOString(),
+    page: paginated ? page : 1,
+    page_size: paginated ? limit : total,
+    total,
+    total_pages: paginated ? Math.max(1, Math.ceil(total / limit)) : 1,
   });
 });
 

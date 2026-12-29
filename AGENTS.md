@@ -8,11 +8,11 @@ Aturan untuk coding agent di repo ini.
 - Architecture: `docs/architecture.md`
 - Kontrak API: `docs/api-contract.md`
 - Cara pakai alur kerja (PRD → architecture → spec): `docs/cara-pakai.md`
-- Spec fitur: `docs/specs/` (urutan 01 sampai 05; Task 1 dan 2 spec 04 dikerjakan sebelum spec 03)
+- Spec fitur: `docs/specs/` (01 sampai 18; urutan pengerjaan awal: Task 1 dan 2 spec 04 sebelum spec 03)
 - Struktur: `apps/api`, `apps/web`, `apps/scanner` (Flutter)
 
 ## Perintah
-Berlaku setelah scaffold dibuat (task pertama spec 01). Script npm harus disediakan dengan nama ini.
+Scaffold dan script npm sudah tersedia dengan nama ini.
 - Install: `npm install` dan `cd apps/scanner && flutter pub get`
 - Database: pastikan PostgreSQL lokal berjalan, lalu `npm run db:migrate`
 - Dev: `npm run dev` (api + web), `cd apps/scanner && flutter run`

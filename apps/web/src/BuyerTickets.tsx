@@ -3,6 +3,7 @@ import { ApiError, getBuyerOrders } from './api';
 import type { BuyerOrder } from './api';
 import { formatters, useLanguage } from './i18n';
 import { TicketQr } from './OrderStatus';
+import { ListSkeleton } from './Skeleton';
 
 export function BuyerTickets() {
   const { lang, t } = useLanguage();
@@ -53,7 +54,7 @@ export function BuyerTickets() {
           {error}
         </p>
       )}
-      {!orders && !error && <p role="status">{t.myTicketsLoading}</p>}
+      {!orders && !error && <ListSkeleton label={t.myTicketsLoading} rows={2} />}
       {orders && orders.length === 0 && (
         <div className="empty">
           <p>{t.myTicketsEmpty}</p>

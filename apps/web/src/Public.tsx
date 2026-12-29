@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import type { FormEvent, RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import type { CSSProperties, FormEvent, RefObject } from 'react';
 import { BuyerLogin, BuyerVerify, LoginChoice, PromotorRegister } from './Account';
 import { BuyerTickets } from './BuyerTickets';
 import { ApiError, createOrder, getPublicEvent, listPublicEvents, setEventNotification } from './api';
 import type { PublicCategory, PublicEvent, PublicEventFilters } from './api';
 import { Countdown } from './Countdown';
+import { NotFoundPage } from './ErrorPages';
+import { DetailSkeleton, EventCardsSkeleton } from './Skeleton';
 import {
   getPendingOrder,
   MockPayPage,
@@ -84,16 +86,47 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   return { data, error, retry: () => setAttempt((n) => n + 1) };
 }
 
+function useReveal() {
+  useEffect(() => {
+    const main = document.getElementById('main');
+    if (!main || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          entry.target.classList.add('is-visible');
+          observer.unobserve(entry.target);
+        }
+      },
+      { rootMargin: '0px 0px -8% 0px', threshold: 0.1 },
+    );
+    const scan = () => {
+      main
+        .querySelectorAll<HTMLElement>('[data-reveal]:not(.is-visible)')
+        .forEach((el) => observer.observe(el));
+    };
+    scan();
+    const mutations = new MutationObserver(scan);
+    mutations.observe(main, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      mutations.disconnect();
+    };
+  }, []);
+}
+
 export function PublicApp({ path }: { path: string }) {
   const { t } = useLanguage();
+  useReveal();
   const detail = /^\/events\/([^/]+)\/?$/.exec(path);
   const order = /^\/orders\/([^/]+)\/?$/.exec(path);
   const mockPay = /^\/mock-pay\/([^/]+)\/?$/.exec(path);
   const verifyToken = new URLSearchParams(window.location.search).get('token');
   const home = path === '/';
+  const catalog = path === '/events' || path === '/events/';
   const detailId = detail ? decodeURIComponent(detail[1]) : null;
   const mobileCta = home ? '#events' : detailId ? '#tiket' : null;
-  const ctaHref = mobileCta ?? '/#events';
+  const ctaHref = mobileCta ?? '/events';
   const pendingOrder = path.startsWith('/orders/') ? null : getPendingOrder();
   const shell = (
     <div id="top" className={mobileCta ? 'site-shell has-mobile-cta' : 'site-shell'}>
@@ -113,7 +146,9 @@ export function PublicApp({ path }: { path: string }) {
           <EventList />
         ) : (
           <div className="page">
-            {detailId ? (
+            {catalog ? (
+              <EventCatalog />
+            ) : detailId ? (
               <EventDetail id={detailId} />
             ) : order ? (
               <OrderPage accessToken={decodeURIComponent(order[1])} />
@@ -139,14 +174,7 @@ export function PublicApp({ path }: { path: string }) {
             ) : path === '/promotor/register' ? (
               <PromotorRegister />
             ) : (
-              <section className="panel narrow-panel">
-                <h1>{t.notFoundTitle}</h1>
-                <div className="empty">
-                  <p>
-                    {t.notFoundBody} <a href="/">{t.myTicketsBrowse}</a>.
-                  </p>
-                </div>
-              </section>
+              <NotFoundPage />
             )}
           </div>
         )}
@@ -159,17 +187,93 @@ export function PublicApp({ path }: { path: string }) {
 }
 
 const emptyFilterForm = { q: '', city: '', category: '', dateFrom: '', dateTo: '' };
+const HOME_PREVIEW_SIZE = 6;
+const CATALOG_PAGE_SIZE = 9;
 
 function EventList() {
   const { t } = useLanguage();
+  const { data, error, retry } = useLoad(
+    () => listPublicEvents({ page: 1, limit: HOME_PREVIEW_SIZE }),
+    [],
+  );
+  const now = data ? Date.parse(data.server_time) : Date.now();
+  const upcoming =
+    data?.events.filter((event) => Date.parse(event.starts_at) >= now) ?? [];
+  const featured = upcoming[0] ?? null;
+  const fanEvents = [
+    ...upcoming.filter((event) => event.featured),
+    ...upcoming.filter((event) => !event.featured),
+  ].slice(0, 5);
+
+  return (
+    <>
+      <Hero
+        featured={featured}
+        fanEvents={fanEvents}
+        serverTime={data?.server_time}
+        loading={data === null && !error}
+      />
+      {featured && data && <FeatureBand event={featured} serverTime={data.server_time} />}
+      <Statement />
+      <section id="events" aria-labelledby="events-title" className="events-section">
+        <div className="container">
+          <div className="section-heading" data-reveal>
+            <p className="eyebrow">{t.eventsEyebrow}</p>
+            <h2 id="events-title" className="display-title">
+              {t.eventsTitle}
+            </h2>
+          </div>
+          {error ? (
+            <div className="notice error" role="alert">
+              <p>
+                {t.loadError}: {messageOf(error, t.errorFallback)}
+              </p>
+              <button type="button" onClick={retry}>
+                {t.tryAgain}
+              </button>
+            </div>
+          ) : data === null ? (
+            <EventCardsSkeleton label={t.loadingEvents} />
+          ) : data.events.length === 0 ? (
+            <div className="empty">
+              <p>{t.noEvents}</p>
+              <p>{t.noEventsHint}</p>
+            </div>
+          ) : (
+            <>
+              <EventGrid events={data.events} serverTime={data.server_time} />
+              <div className="events-more">
+                <a className="button ghost" href="/events">
+                  {t.viewAllEvents} <span aria-hidden="true">→</span>
+                </a>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+      <FlowSection />
+      <PartnerSection />
+    </>
+  );
+}
+
+function EventCatalog() {
+  const { t } = useLanguage();
   const [form, setForm] = useState(emptyFilterForm);
   const [query, setQuery] = useState<PublicEventFilters>({});
-  const landing = useLoad(() => listPublicEvents({}), []);
-  const listing = useLoad(() => listPublicEvents(query), [query]);
-  const meta = (listing.data ?? landing.data)?.filters ?? { cities: [], categories: [] };
-  const landingNow = landing.data ? Date.parse(landing.data.server_time) : Date.now();
-  const featured =
-    landing.data?.events.find((event) => Date.parse(event.starts_at) >= landingNow) ?? null;
+  const [page, setPage] = useState(1);
+  const listing = useLoad(
+    () => listPublicEvents({ ...query, page, limit: CATALOG_PAGE_SIZE }),
+    [query, page],
+  );
+  const meta = listing.data?.filters ?? { cities: [], categories: [] };
+  const filtered = Object.keys(query).length > 0;
+  const listData = listing.data;
+  const from =
+    listData && listData.events.length > 0
+      ? (listData.page - 1) * listData.page_size + 1
+      : 0;
+  const to = listData && listData.events.length > 0 ? from + listData.events.length - 1 : 0;
 
   function set(field: keyof typeof emptyFilterForm, value: string) {
     setForm((current) => ({ ...current, [field]: value }));
@@ -177,6 +281,7 @@ function EventList() {
 
   function apply(e: FormEvent) {
     e.preventDefault();
+    setPage(1);
     setQuery({
       ...(form.q.trim() ? { q: form.q.trim() } : {}),
       ...(form.city ? { city: form.city } : {}),
@@ -192,170 +297,245 @@ function EventList() {
 
   function reset() {
     setForm(emptyFilterForm);
+    setPage(1);
     setQuery({});
   }
 
-  const filtered = Object.keys(query).length > 0;
-  const listData = listing.data;
+  function goTo(nextPage: number) {
+    setPage(nextPage);
+    document
+      .getElementById('events')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 
   return (
-    <>
-      <Hero
-        featured={featured}
-        serverTime={landing.data?.server_time}
-        loading={landing.data === null && !landing.error}
-      />
-      {featured && landing.data && (
-        <FeatureBand event={featured} serverTime={landing.data.server_time} />
-      )}
-      <Statement />
-      <section id="events" aria-labelledby="events-title" className="events-section">
-        <div className="container">
-          <div className="section-heading">
-            <p className="eyebrow">{t.eventsEyebrow}</p>
-            <h2 id="events-title" className="display-title">
-              {t.eventsTitle}
-            </h2>
+    <section id="events" aria-labelledby="events-title">
+      <div className="section-heading">
+        <p className="eyebrow">{t.eventsEyebrow}</p>
+        <h1 id="events-title" className="display-title">
+          {t.allEvents}
+        </h1>
+      </div>
+      <form onSubmit={apply} className="filter-form" aria-label={t.filterAria}>
+        <label>
+          {t.searchLabel}
+          <input
+            type="search"
+            value={form.q}
+            onChange={(e) => set('q', e.target.value)}
+            placeholder={t.searchPlaceholder}
+          />
+        </label>
+        <label>
+          {t.cityLabel}
+          <select value={form.city} onChange={(e) => set('city', e.target.value)}>
+            <option value="">{t.allCities}</option>
+            {meta.cities.map((city) => (
+              <option key={city} value={city}>
+                {city}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t.categoryLabel}
+          <select value={form.category} onChange={(e) => set('category', e.target.value)}>
+            <option value="">{t.allCategories}</option>
+            {meta.categories.map((category) => (
+              <option key={category} value={category}>
+                {category}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t.fromDate}
+          <input
+            type="date"
+            value={form.dateFrom}
+            onChange={(e) => set('dateFrom', e.target.value)}
+          />
+        </label>
+        <label>
+          {t.toDate}
+          <input
+            type="date"
+            value={form.dateTo}
+            onChange={(e) => set('dateTo', e.target.value)}
+          />
+        </label>
+        <div className="actions">
+          <button type="submit">{t.applyFilter}</button>
+          <button type="button" className="ghost" onClick={reset}>
+            {t.reset}
+          </button>
+        </div>
+      </form>
+      <div>
+        {listing.error ? (
+          <div className="notice error" role="alert">
+            <p>
+              {t.loadError}: {messageOf(listing.error, t.errorFallback)}
+            </p>
+            <button type="button" onClick={listing.retry}>
+              {t.tryAgain}
+            </button>
           </div>
-          <form onSubmit={apply} className="filter-form" aria-label={t.filterAria}>
-            <label>
-              {t.searchLabel}
-              <input
-                type="search"
-                value={form.q}
-                onChange={(e) => set('q', e.target.value)}
-                placeholder={t.searchPlaceholder}
-              />
-            </label>
-            <label>
-              {t.cityLabel}
-              <select value={form.city} onChange={(e) => set('city', e.target.value)}>
-                <option value="">{t.allCities}</option>
-                {meta.cities.map((city) => (
-                  <option key={city} value={city}>
-                    {city}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {t.categoryLabel}
-              <select value={form.category} onChange={(e) => set('category', e.target.value)}>
-                <option value="">{t.allCategories}</option>
-                {meta.categories.map((category) => (
-                  <option key={category} value={category}>
-                    {category}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {t.fromDate}
-              <input
-                type="date"
-                value={form.dateFrom}
-                onChange={(e) => set('dateFrom', e.target.value)}
-              />
-            </label>
-            <label>
-              {t.toDate}
-              <input
-                type="date"
-                value={form.dateTo}
-                onChange={(e) => set('dateTo', e.target.value)}
-              />
-            </label>
-            <div className="actions">
-              <button type="submit">{t.applyFilter}</button>
-              <button type="button" className="ghost" onClick={reset}>
-                {t.reset}
-              </button>
-            </div>
-          </form>
-          <div>
-            {listing.error ? (
-              <div className="notice error" role="alert">
-                <p>
-                  {t.loadError}: {messageOf(listing.error, t.errorFallback)}
-                </p>
-                <button type="button" onClick={listing.retry}>
-                  {t.tryAgain}
-                </button>
-              </div>
-            ) : listData === null ? (
-              <p className="loading" role="status">
-                {t.loadingEvents}
-              </p>
-            ) : listData.events.length === 0 ? (
-              <div className="empty">
-                {filtered ? (
-                  <>
-                    <p>{t.noMatch}</p>
-                    <p>{t.noMatchHint}</p>
-                  </>
-                ) : (
-                  <>
-                    <p>{t.noEvents}</p>
-                    <p>{t.noEventsHint}</p>
-                  </>
-                )}
-              </div>
+        ) : listData === null ? (
+          <EventCardsSkeleton label={t.loadingEvents} />
+        ) : listData.events.length === 0 ? (
+          <div className="empty">
+            {filtered ? (
+              <>
+                <p>{t.noMatch}</p>
+                <p>{t.noMatchHint}</p>
+              </>
             ) : (
-              <div className="event-grid">
-                {listData.events.map((event) => (
-                  <EventSummary key={event.id} event={event} serverTime={listData.server_time} />
-                ))}
-              </div>
+              <>
+                <p>{t.noEvents}</p>
+                <p>{t.noEventsHint}</p>
+              </>
             )}
           </div>
-        </div>
-      </section>
-      <FlowSection />
-      <PartnerSection />
-    </>
+        ) : (
+          <>
+            <EventGrid events={listData.events} serverTime={listData.server_time} />
+            <div className="pagination-bar">
+              <p className="meta" role="status" aria-live="polite">
+                {t.pageInfo(from, to, listData.total)}
+              </p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={listData.page <= 1}
+                  onClick={() => goTo(listData.page - 1)}
+                >
+                  {t.previousButton}
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={listData.page >= listData.total_pages}
+                  onClick={() => goTo(listData.page + 1)}
+                >
+                  {t.nextButton}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 
-function HeroFan() {
+const fanLayout = [
+  [{ rot: 0, y: -16 }],
+  [
+    { rot: -6, y: 10 },
+    { rot: 6, y: 10 },
+  ],
+  [
+    { rot: -9, y: 16 },
+    { rot: 0, y: -24 },
+    { rot: 9, y: 16 },
+  ],
+  [
+    { rot: -10, y: 20 },
+    { rot: -4, y: 4 },
+    { rot: 4, y: 4 },
+    { rot: 10, y: 20 },
+  ],
+  [
+    { rot: -12, y: 26 },
+    { rot: -6, y: 12 },
+    { rot: 0, y: -32 },
+    { rot: 6, y: 12 },
+    { rot: 12, y: 26 },
+  ],
+];
+
+function HeroFan({ events }: { events: PublicEvent[] }) {
+  const cards = events.slice(0, 5);
+  if (cards.length === 0) return null;
+  const layout = fanLayout[cards.length - 1];
   return (
     <div className="hero-fan" aria-hidden="true">
       <span className="cursor-label cursor-label-left">◄ @ivento</span>
       <span className="cursor-label cursor-label-right">event ↗</span>
-      {heroPhotos.map((photo) => (
-        <div key={photo.tag} className="fan-card">
-          <span className="fan-tag">{photo.tag}</span>
-          <img className="fan-shape fan-photo" src={photo.src} alt="" decoding="async" />
-        </div>
-      ))}
+      {cards.map((event, index) => {
+        const position = layout[index] ?? layout[layout.length - 1];
+        const style = {
+          '--fan-rot': `${position.rot}deg`,
+          '--fan-y': `${position.y}px`,
+        } as CSSProperties;
+        return (
+          <div key={event.id} className="fan-card" style={style}>
+            <span className="fan-tag">{event.name}</span>
+            {event.poster_url ? (
+              <img
+                className="fan-shape fan-photo"
+                src={event.poster_url}
+                alt=""
+                decoding="async"
+              />
+            ) : (
+              <span className="fan-shape fan-fallback">
+                {event.name.replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || 'I'}
+              </span>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-const heroPhotos = [
-  { tag: 'COLDPLAY', src: '/hero/coldplay.jpg' },
-  { tag: 'TAYLOR', src: '/hero/taylor.png' },
-  { tag: 'BLACKPINK', src: '/hero/blackpink.png' },
-  { tag: 'DEWA 19', src: '/hero/dewa.jpg' },
-  { tag: 'LIVE', src: '/hero/crowd.jpg' },
-];
+function HeroTitle({ before, emphasis, after }: { before: string; emphasis: string; after: string }) {
+  const words = [
+    ...before.trim().split(/\s+/).map((text) => ({ text, emphasis: false })),
+    { text: emphasis.trim(), emphasis: true },
+    ...after.trim().split(/\s+/).map((text) => ({ text, emphasis: false })),
+  ];
+  return (
+    <h1 id="hero-title">
+      {words.map((word, index) => {
+        const style = { '--i': index } as CSSProperties;
+        return (
+          <Fragment key={index}>
+            {word.emphasis ? (
+              <em className="hero-word hero-word-em" style={style}>
+                <span className="hero-word-inner">{word.text}</span>
+              </em>
+            ) : (
+              <span className="hero-word" style={style}>
+                <span className="hero-word-inner">{word.text}</span>
+              </span>
+            )}
+            {index < words.length - 1 ? ' ' : null}
+          </Fragment>
+        );
+      })}
+    </h1>
+  );
+}
 
 function Hero({
   featured,
+  fanEvents,
   serverTime,
   loading,
 }: {
   featured: PublicEvent | null;
+  fanEvents: PublicEvent[];
   serverTime?: string;
   loading: boolean;
 }) {
   const { lang, t } = useLanguage();
   const fmt = formatters[lang];
   const title = (
-    <h1 id="hero-title">
-      {t.heroTitleBefore}
-      <em>{t.heroTitleEm}</em>
-      {t.heroTitleAfter}
-    </h1>
+    <HeroTitle before={t.heroTitleBefore} emphasis={t.heroTitleEm} after={t.heroTitleAfter} />
   );
   if (!featured) {
     return (
@@ -374,7 +554,7 @@ function Hero({
             )}
           </div>
         </div>
-        <HeroFan />
+        <HeroFan events={fanEvents} />
       </section>
     );
   }
@@ -387,10 +567,14 @@ function Hero({
   const detailSummary = featured.lineup
     ? t.detailSummaryLineup(featured.name)
     : t.detailSummaryPlain(featured.name);
+  const prices = availablePrices(featured, now);
+  const minPrice = prices.length > 0 ? Math.min(...prices) : null;
   return (
     <section className="hero" aria-labelledby="hero-title">
       <div className="hero-inner">
-        <p className="hero-tag">{t.heroTagFeatured}</p>
+        <p className="hero-tag">
+          {featured.featured ? t.heroTagFeaturedEvent : t.heroTagFeatured}
+        </p>
         {title}
         <div className="hero-side">
           <p className="hero-meta">{meta}</p>
@@ -399,13 +583,31 @@ function Hero({
             <a className="button" href={href}>
               {canBuy ? t.buyTickets : t.viewDetail}
             </a>
-            <a className="text-cta" href="#events">
+            <a className="text-cta" href="/events">
               {t.allEvents} <span aria-hidden="true">→</span>
             </a>
           </div>
+          {serverTime && (
+            <div className="hero-facts">
+              <span className="hero-fact">
+                <Countdown
+                  target={featured.starts_at}
+                  serverTime={serverTime}
+                  prefix={t.detailCountdownPrefix}
+                  expiredText={t.detailEventStarted}
+                />
+              </span>
+              {minPrice !== null && (
+                <span className="hero-fact">
+                  {t.fromPrice} {fmt.price(minPrice)}
+                </span>
+              )}
+              <span className="hero-fact">{status.label}</span>
+            </div>
+          )}
         </div>
       </div>
-      <HeroFan />
+      <HeroFan events={fanEvents} />
     </section>
   );
 }
@@ -418,13 +620,15 @@ function FeatureBand({ event, serverTime }: { event: PublicEvent; serverTime: st
   const prices = availablePrices(event, now);
   const minPrice = prices.length > 0 ? Math.min(...prices) : null;
   return (
-    <section className="feature" aria-labelledby="feature-title">
+    <section className="feature" aria-labelledby="feature-title" data-reveal>
       <div className="feature-inner">
         <div className="feature-media">
           <Poster event={event} priority />
         </div>
         <aside className="countdown-card" aria-labelledby="feature-title">
-          <p className="countdown-label">{t.featureTag}</p>
+          <p className="countdown-label">
+            {event.featured ? t.featuredTag : t.featureTag}
+          </p>
           <h2 id="feature-title" className="countdown-name">
             {event.name}
           </h2>
@@ -469,7 +673,7 @@ function FeatureBand({ event, serverTime }: { event: PublicEvent; serverTime: st
 function Statement() {
   const { t } = useLanguage();
   return (
-    <section className="statement" aria-label={t.statementAria}>
+    <section className="statement" aria-label={t.statementAria} data-reveal>
       <div className="container">
         <p className="statement-text">
           {t.statementBefore}
@@ -487,17 +691,17 @@ function FlowSection() {
   return (
     <section className="flow-section" aria-labelledby="flow-title">
       <div className="container">
-        <div className="section-heading">
+        <div className="section-heading" data-reveal>
           <p className="eyebrow">{t.flowEyebrow}</p>
           <h2 id="flow-title" className="display-title">
             {t.flowTitle}
           </h2>
         </div>
         <div className="flow-layout">
-          <p className="flow-statement">
+          <p className="flow-statement" data-reveal>
             {t.flowStatement} <span>{t.flowStatementExtra}</span>
           </p>
-          <ol className="flow-list">
+          <ol className="flow-list" data-reveal>
             {t.steps.map((step, index) => (
               <li key={step.title}>
                 <span className="flow-num" aria-hidden="true">
@@ -521,7 +725,7 @@ function PartnerSection() {
   return (
     <section className="partner-section" aria-labelledby="partner-title">
       <div className="container">
-        <div className="partner-card">
+        <div className="partner-card" data-reveal>
           <div className="partner-copy">
             <p className="partner-label">{t.partnerLabel}</p>
             <h2 id="partner-title">{t.partnerTitle}</h2>
@@ -579,7 +783,31 @@ function StatusBadge({ status, label }: { status: EventStatus; label: string }) 
   );
 }
 
-function EventSummary({ event, serverTime }: { event: PublicEvent; serverTime: string }) {
+function EventGrid({
+  events,
+  serverTime,
+}: {
+  events: PublicEvent[];
+  serverTime: string;
+}) {
+  return (
+    <div className="event-grid">
+      {events.map((event, index) => (
+        <EventSummary key={event.id} event={event} serverTime={serverTime} index={index} />
+      ))}
+    </div>
+  );
+}
+
+function EventSummary({
+  event,
+  serverTime,
+  index = 0,
+}: {
+  event: PublicEvent;
+  serverTime: string;
+  index?: number;
+}) {
   const { lang, t } = useLanguage();
   const fmt = formatters[lang];
   const now = Date.parse(serverTime);
@@ -597,13 +825,14 @@ function EventSummary({ event, serverTime }: { event: PublicEvent; serverTime: s
             : t.ticketsUnavailable;
   const place = [event.venue, event.city].filter(Boolean).join(' · ');
   return (
-    <article className="public-event">
+    <article className="public-event" data-reveal style={{ '--reveal-i': index % 3 } as CSSProperties}>
       <a className="public-event-link" href={`/events/${event.id}`}>
         <div className="card-media">
           <Poster event={event} />
         </div>
         <div className="public-event-body">
           <div className="event-topline">
+            {event.featured && <span className="chip chip-featured">{t.featuredBadge}</span>}
             {event.category_label && <span className="chip">{event.category_label}</span>}
             <StatusBadge status={status.key} label={status.label} />
           </div>
@@ -671,7 +900,7 @@ function EventDetail({ id }: { id: string }) {
     return (
       <section className="detail-page">
         <p className="back-link">
-          <a href="/">{t.detailBack}</a>
+          <a href="/events">{t.detailBack}</a>
         </p>
         {notFound ? (
           <div className="empty" role="alert">
@@ -693,13 +922,7 @@ function EventDetail({ id }: { id: string }) {
   }
 
   if (data === null) {
-    return (
-      <section className="detail-page">
-        <p className="loading" role="status">
-          {t.detailLoading}
-        </p>
-      </section>
-    );
+    return <DetailSkeleton label={t.detailLoading} />;
   }
   const now = data.server_time ? Date.parse(data.server_time) : Date.now();
   const status = eventStatus(data, now, t);
@@ -708,7 +931,7 @@ function EventDetail({ id }: { id: string }) {
   return (
     <article className="detail-page">
       <p className="back-link">
-        <a href="/">{t.detailBack}</a>
+        <a href="/events">{t.detailBack}</a>
       </p>
       <header className="detail-header">
         <div className="detail-header-copy">
@@ -893,6 +1116,10 @@ function TicketPanel({ event }: { event: PublicEvent }) {
               {event.categories.map((category) => {
                 const status = categoryStatus(category, now);
                 const price = currentPrice(category, now);
+                const fromPrice =
+                  price === null && category.sale_windows.length > 0
+                    ? Math.min(...category.sale_windows.map((w) => w.price))
+                    : null;
                 const selected = category.id === categoryId;
                 const nextStart = status === 'upcoming' ? nextSaleStart(category, now) : null;
                 const statusLabel =
@@ -911,11 +1138,18 @@ function TicketPanel({ event }: { event: PublicEvent }) {
                       <p
                         className={
                           price === null
-                            ? 'ticket-card-price ticket-card-price-off'
+                            ? 'ticket-card-price ticket-card-price-from'
                             : 'ticket-card-price'
                         }
                       >
-                        {price === null ? t.notOnSale : fmt.price(price)}
+                        {price === null ? (
+                          <>
+                            <span className="price-from-label">{t.fromPrice}</span>{' '}
+                            {fromPrice === null ? null : fmt.price(fromPrice)}
+                          </>
+                        ) : (
+                          fmt.price(price)
+                        )}
                       </p>
                       {status === 'available' && (
                         <p className="meta">{t.ticketRemaining(category.remaining)}</p>
@@ -924,10 +1158,10 @@ function TicketPanel({ event }: { event: PublicEvent }) {
                         <ul className="sale-window-list">
                           {category.sale_windows.map((window) => (
                             <li key={window.id}>
-                              <span>{window.name}</span>
-                              <span>{fmt.price(window.price)}</span>
-                              <span className="meta">
-                                {fmt.date(window.starts_at)} - {fmt.date(window.ends_at)}
+                              <span className="sale-window-name">{window.name}</span>
+                              <span className="sale-window-price">{fmt.price(window.price)}</span>
+                              <span className="meta sale-window-date">
+                                {fmt.date(window.starts_at)} – {fmt.date(window.ends_at)}
                               </span>
                             </li>
                           ))}
@@ -943,7 +1177,7 @@ function TicketPanel({ event }: { event: PublicEvent }) {
                           />
                         </p>
                       )}
-                      {status === 'available' ? (
+                      {status === 'available' && (
                         <button
                           type="button"
                           className={selected ? 'button' : 'ghost'}
@@ -956,10 +1190,6 @@ function TicketPanel({ event }: { event: PublicEvent }) {
                           }
                         >
                           {selected ? t.ticketSelected : t.ticketChoose}
-                        </button>
-                      ) : (
-                        <button type="button" className="ghost" disabled>
-                          {status === 'soldout' ? t.soldOut : t.notOnSale}
                         </button>
                       )}
                     </article>

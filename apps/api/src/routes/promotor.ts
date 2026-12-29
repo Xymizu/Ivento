@@ -8,12 +8,7 @@ import { AppError, parse } from '../errors.js';
 import { wantsEnglish } from '../messages.js';
 import { detailData, eventDetailFields, toDetailFields } from '../eventDetails.js';
 import { getEventStaff, listPetugas, replaceEventStaff } from '../staff.js';
-import {
-  MAX_POSTER_BYTES,
-  detectImageMime,
-  posterUrlSchema,
-  savePoster,
-} from '../uploads.js';
+import { MAX_POSTER_BYTES, posterUrlSchema, storePosterUpload } from '../uploads.js';
 
 const router = Router();
 router.use('/promotor', requireAuth, requireRole('promotor'));
@@ -199,24 +194,8 @@ router.post(
   '/promotor/upload/poster',
   express.raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: MAX_POSTER_BYTES }),
   async (req, res) => {
-    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-      throw new AppError(400, 'INVALID_IMAGE', 'File poster harus PNG, JPEG, atau WebP');
-    }
-    const mime = detectImageMime(req.body);
-    const declared = req.headers['content-type']?.split(';')[0]?.trim();
-    if (!mime || declared !== mime) {
-      throw new AppError(400, 'INVALID_IMAGE', 'Isi file bukan gambar PNG, JPEG, atau WebP yang valid');
-    }
-    const saved = savePoster(req.body, mime);
-    await prisma.mediaAsset.create({
-      data: {
-        path: saved.url,
-        mime,
-        size: req.body.length,
-        uploadedBy: req.user!.id,
-      },
-    });
-    res.status(201).json({ url: saved.url, mime, size: req.body.length });
+    const saved = await storePosterUpload(req.body, req.headers['content-type'], req.user!.id);
+    res.status(201).json(saved);
   },
 );
 

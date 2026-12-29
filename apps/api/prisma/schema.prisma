@@ -185,6 +185,7 @@ model Event {
   startsAt        DateTime     @map("starts_at") @db.Timestamptz(3)
   posterUrl       String?      @map("poster_url")
   published       Boolean      @default(false)
+  featured        Boolean      @default(false)
   promoterId      String?      @map("promoter_id") @db.Uuid
   promoter        User?        @relation("PromoterEvents", fields: [promoterId], references: [id])
   status          EventStatus  @default(draft)

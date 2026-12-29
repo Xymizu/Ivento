@@ -20,6 +20,7 @@ const midtransAdapter: PaymentAdapter = {
   async createPayment({ orderId, total, finishUrl }) {
     const res = await fetch('https://app.sandbox.midtrans.com/snap/v1/transactions', {
       method: 'POST',
+      signal: AbortSignal.timeout(8_000),
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',

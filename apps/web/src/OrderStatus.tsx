@@ -5,6 +5,7 @@ import { ApiError, getOrder, mockPay } from './api';
 import type { OrderDetail } from './api';
 import { Countdown } from './Countdown';
 import { formatters, useLanguage } from './i18n';
+import { ListSkeleton } from './Skeleton';
 
 const PENDING_ORDER_KEY = 'ivento-pending-order';
 
@@ -105,7 +106,13 @@ export function OrderPage({ accessToken }: { accessToken: string }) {
     );
   }
 
-  if (!order) return <p role="status">{t.orderLoading}</p>;
+  if (!order) {
+    return (
+      <article className="order">
+        <ListSkeleton label={t.orderLoading} rows={1} />
+      </article>
+    );
+  }
 
   return (
     <article className="order">

@@ -13,6 +13,10 @@ Status: draft, sumber rincian endpoint. Ringkasan ada di `docs/architecture.md`;
 - Validasi input memakai Zod; input tidak valid → `400` tanpa efek samping.
 - Harga dan total selalu dihitung server; nilai uang dari client diabaikan/ditolak.
 - Endpoint publik (`/auth/login`, `/events*`, `/orders*`, `/webhooks/*`) memakai rate limit; lewat batas → `429`.
+- Bahasa pesan: default Indonesia. Bila header `Accept-Language` diawali `en`, field `message` diterjemahkan ke Inggris; `code` tidak berubah.
+- Body JSON maksimal 256 KB (`413` lewat batas); `/uploads/*` disajikan statis tanpa daftar direktori/dotfile.
+- Semua respons membawa header keamanan (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Resource-Policy`) dan `X-Request-Id` (dari klien bila cocok `[A-Za-z0-9_.-]{1,64}`, selain itu UUID). Log server berbentuk JSON dengan `requestId` yang sama.
+- Health check publik: `GET /healthz` → `200 { "status": "ok" }`; `GET /readyz` → `200 { "status": "ready" }` atau `503 { "status": "unavailable" }` bila DB tidak bisa dihubungi.
 
 ### Format error
 
@@ -30,6 +34,7 @@ Status: draft, sumber rincian endpoint. Ringkasan ada di `docs/architecture.md`;
 | `GET /auth/me` | - | token sendiri | token sendiri | token sendiri |
 | `GET /events`, `GET /events/:id`, `/uploads/*` | ya | ya | ya | ya |
 | `POST /orders`, `GET /orders/:access_token` | ya | ya | ya | ya |
+| `POST /mock-pay/:orderId` | hanya `PAYMENT_MODE=mock` | - | - | - |
 | `GET /buyer/orders` | - | - | ya (pembeli) | ya (pembeli) |
 | `POST /webhooks/midtrans` | ya (verifikasi signature) | - | - | - |
 | `/promotor/*` | 401 | 403 | ya (event miliknya) | 403 |
@@ -81,10 +86,13 @@ Selain admin/petugas, akun promotor berstatus `approved` bisa login. Promotor `p
 
 ### Kelola akun (admin)
 
-- `GET /admin/users` → `{ "users": [{ id, email, name, organization, role, status, rejection_reason }] }` untuk semua akun non-pembeli.
-- `POST /admin/users` body `{ "email", "password" (min 8), "role": "admin" | "petugas" | "promotor", "name"?, "organization"? }` → `201` akun langsung `approved`; email terpakai → `409 EMAIL_TAKEN`. Audit: `user_create`.
-- `POST /admin/users/:id/approve` → `approved`, alasan penolakan dikosongkan. Audit: `user_approve`.
-- `POST /admin/users/:id/reject` body `{ "reason": "..." }` (wajib, trim 1..500) → `rejected` dengan alasan; menolak akun sendiri → `409 CANNOT_MODIFY_SELF`. Audit: `user_reject`.
+Semua endpoint hanya role `admin` (tanpa token `401`, role lain `403`). Objek akun: `{ id, email, name, organization, role, status, rejection_reason }`.
+
+- `GET /admin/users` → `{ "users": [objek akun] }` untuk semua akun non-pembeli, urut role lalu email.
+- `POST /admin/users` body `{ "email", "password" (min 8), "role": "admin" | "petugas" | "promotor", "name"?, "organization"? }` → `201` objek akun langsung `approved` dan bisa login; email terpakai → `409 EMAIL_TAKEN`. Audit: `user_create`.
+- `POST /admin/users/:id/approve` → `200` objek akun `approved`, alasan penolakan dikosongkan. Akun tidak ada → `404 NOT_FOUND`. Audit: `user_approve`.
+- `POST /admin/users/:id/reject` body `{ "reason": "..." }` (wajib, trim 1..500) → `200` objek akun `rejected` dengan alasan; alasan kosong → `400 VALIDATION_ERROR`; menolak akun sendiri → `409 CANNOT_MODIFY_SELF`; akun tidak ada → `404 NOT_FOUND`. Akun `rejected` tidak bisa login (`403 ACCOUNT_REJECTED`). Audit: `user_reject`.
+- Catatan: listing hanya non-pembeli, tetapi approve/reject bekerja berdasarkan `id` akun yang ada; pembeli tidak dikelola lewat halaman ini.
 
 ## Events (publik)
 
@@ -111,11 +119,11 @@ Response `200`:
 }
 ```
 
-Query opsional: `q` (cari case-insensitive di nama, venue, kota, deskripsi, lineup), `city`, `category` (cocok case-insensitive dengan `city`/`category_label`), `date_from`, `date_to` (ISO 8601 dengan offset, inklusif; format salah atau `date_from` > `date_to` ? `400 VALIDATION_ERROR`).
+Query opsional: `q` (cari case-insensitive di nama, venue, kota, deskripsi, lineup), `city`, `category` (cocok case-insensitive dengan `city`/`category_label`), `date_from`, `date_to` (ISO 8601 dengan offset, inklusif; format salah atau `date_from` > `date_to` ? `400 VALIDATION_ERROR`), `page` (bilangan bulat >= 1), `limit` (bilangan bulat 1-24). Tanpa `page`/`limit`, semua hasil dikembalikan seperti sebelumnya; bila salah satunya dikirim, default `page=1`, `limit=9`.
 
-Response `200`: `{ "events": [...], "filters": { "cities": [...], "categories": [...] } }`. `filters` berisi semua opsi dari event tayang (tidak ikut terfilter). Event yang belum published, masih draft, menunggu review, atau ditolak tidak ikut.
+Response `200`: `{ "events": [...], "filters": { "cities": [...], "categories": [...] }, "server_time": "...", "page": 1, "page_size": 9, "total": 28, "total_pages": 4 }`. `filters` berisi semua opsi dari event tayang (tidak ikut terfilter). Event yang belum published, masih draft, menunggu review, atau ditolak tidak ikut. `page` di luar jangkauan mengembalikan `events: []` dengan `total` tetap.
 
-Field event publik: `id, name, venue, starts_at, poster_url, contact_whatsapp, description, city, category_label, venue_address, map_url, lineup, schedule, faq, categories`. `contact_whatsapp` berisi nomor CS promotor (format `62...`) atau `null`. `faq` array `{ question, answer }` (kosong bila belum ada). Tiap kategori berisi `id, name, price, remaining, sale_windows`; `sale_windows` array `{ id, name, starts_at, ends_at, price }` berurutan waktu.
+Field event publik: `id, name, venue, starts_at, poster_url, featured, contact_whatsapp, description, city, category_label, venue_address, map_url, lineup, schedule, faq, categories`. `contact_whatsapp` berisi nomor CS promotor (format `62...`) atau `null`. `faq` array `{ question, answer }` (kosong bila belum ada). Tiap kategori berisi `id, name, price, remaining, sale_windows`; `sale_windows` array `{ id, name, starts_at, ends_at, price }` berurutan waktu. Urutan daftar: `featured` true lebih dulu, lalu `starts_at` terdekat.
 
 ### GET /events/:id
 
@@ -145,11 +153,30 @@ Semua butuh role `admin`. Objek admin:
   "starts_at": "2026-12-31T12:00:00.000Z",
   "poster_url": null,
   "published": false,
+  "featured": false,
+  "status": "draft",
+  "published_at": null,
+  "rejection_reason": null,
+  "promoter": null,
+  "description": null,
+  "city": null,
+  "category_label": null,
+  "venue_address": null,
+  "map_url": null,
+  "lineup": null,
+  "schedule": null,
+  "faq": [],
   "categories": [
     { "id": "uuid", "event_id": "uuid", "name": "Reguler", "price": 100000, "quota": 100, "taken": 0 }
   ]
 }
 ```
+
+Field detail event yang diterima `POST`/`PATCH` (admin maupun promotor): `description` (maks 10000), `city` (maks 120), `category_label` (maks 120), `venue_address` (maks 500), `map_url` (http/https, maks 1000), `lineup` (maks 5000), `schedule` (maks 5000), `faq` (array maks 50 `{ question (1..500), answer (1..2000) }`, boleh `null`). Field nullable dapat dikosongkan dengan `null`; `faq` `null` dibaca kembali sebagai `[]`.
+
+### POST /admin/upload/poster
+
+Sama dengan upload poster promotor: body biner gambar (Content-Type `image/png`, `image/jpeg`, atau `image/webp`, maks 2 MB) → `201 { url, mime, size }`. Error: `400 INVALID_IMAGE`, `413 PAYLOAD_TOO_LARGE`.
 
 ### GET /admin/events
 
@@ -157,13 +184,13 @@ Response `200`: `{ "events": [objek admin event, termasuk yang belum published] 
 
 ### POST /admin/events
 
-Request: `{ "name": "...", "venue": "...", "starts_at": "ISO 8601", "poster_url": "...?" , "published": false? }`
+Request: `{ "name": "...", "venue": "...", "starts_at": "ISO 8601", "poster_url": "...?" , "published": false?, "featured": false? }`
 
-Response `201`: objek admin event (`categories: []`).
+Response `201`: objek admin event (`categories: []`). Field `featured` menandai event unggulan yang ditampilkan lebih dulu di daftar publik/beranda; tetap tersembunyi bila belum `published`.
 
 ### PATCH /admin/events/:id
 
-Request: sebagian field `name`, `venue`, `starts_at`, `poster_url`, `published`. Untuk menyembunyikan event: `{ "published": false }`.
+Request: sebagian field `name`, `venue`, `starts_at`, `poster_url`, `published`, `featured`. Untuk menyembunyikan event: `{ "published": false }`. Untuk menjadikan event unggulan: `{ "featured": true }`.
 
 Response `200`: objek admin event. Error: `404 NOT_FOUND`.
 
@@ -194,19 +221,32 @@ Response `204`. Error: `404 NOT_FOUND`; `409 CATEGORY_HAS_ORDERS` jika kategori 
 
 Semua butuh role `promotor` yang sudah approved. Event promotor lain diperlakukan `404 NOT_FOUND`.
 
-- `GET /promotor/events` → `{ "events": [ objek event promotor ] }`; field: `id, name, venue, starts_at, poster_url, published, status, published_at, rejection_reason, categories`.
-- `POST /promotor/events` body `{ name, venue, starts_at, poster_url? }` → `201` event `status: "draft"`, `published: false`. `poster_url` boleh URL absolut atau URL relatif `/uploads/...` hasil upload.
-- `PATCH /promotor/events/:id` body sebagian field event → `200`. Hanya boleh saat status `draft` atau `rejected`; selain itu `409 EVENT_LOCKED`.
+- `GET /promotor/events` → `{ "events": [ objek event promotor ] }`; field: `id, name, venue, starts_at, poster_url, published, status, published_at, rejection_reason`, field detail event (`description, city, category_label, venue_address, map_url, lineup, schedule, faq`), dan `categories` (termasuk `quota`, `taken`, `sale_windows`).
+- `POST /promotor/events` body `{ name, venue, starts_at, poster_url? }` + field detail opsional di atas → `201` event `status: "draft"`, `published: false`. `poster_url` boleh URL absolut atau URL relatif `/uploads/...` hasil upload.
+- `PATCH /promotor/events/:id` body sebagian field event (termasuk field detail) → `200`. Hanya boleh saat status `draft` atau `rejected`; selain itu `409 EVENT_LOCKED`.
 - `POST /promotor/events/:id/submit` → `200 status: "pending_review"`. Hanya dari `draft`/`rejected`; selain itu `409 INVALID_EVENT_STATE`.
-- `POST /promotor/upload/poster` body biner gambar (Content-Type `image/png`, `image/jpeg`, atau `image/webp`, maks 2 MB) → `201 { url, mime, size }`. Isi diperiksa lewat magic bytes dan harus cocok dengan Content-Type. Error: `400 INVALID_IMAGE`, `413 PAYLOAD_TOO_LARGE`. File disimpan di folder upload lokal dan disajikan di `GET /uploads/:file`.
+- `POST /promotor/upload/poster` body biner gambar (Content-Type `image/png`, `image/jpeg`, atau `image/webp`, maks 2 MB) → `201 { url, mime, size }`. Isi diperiksa lewat magic bytes dan harus cocok dengan Content-Type. Error: `400 INVALID_IMAGE`, `413 PAYLOAD_TOO_LARGE`. Dengan `STORAGE_DRIVER=local` (default), file disimpan di folder upload lokal dan disajikan di `GET /uploads/:file`; dengan `STORAGE_DRIVER=r2`, file diunggah ke Cloudflare R2 dan `url` berbentuk `/media/posters/<uuid>.<ext>` yang di-stream API dari R2. Kegagalan storage mengembalikan `502 STORAGE_UNAVAILABLE`.
 - `GET /promotor/petugas` → `{ "petugas": [{ id, email, name }] }` (hanya role `petugas` approved).
 - `GET /promotor/events/:id/staff` → `{ "staff": [{ id, email, name }] }`.
 - `PUT /promotor/events/:id/staff` body `{ "user_ids": ["uuid", ...] }` → mengganti seluruh daftar petugas event; duplikat diabaikan; selain petugas approved → `400 INVALID_STAFF`. Tercatat di `audit_logs` (`event_staff_update`).
-- `GET /promotor/dashboard?event_id=uuid?` → `{ event_id, commission_percent, totals: { tickets_sold, revenue, platform_fee, promoter_net, check_ins }, payouts: { paid_out, balance }, daily: [{ date, tickets_sold, revenue }] }`. `totals` dan `daily` mengikuti filter event; `payouts` selalu total akun promotor; `commission_percent` tarif aktif promotor.
+- `GET /promotor/dashboard?event_id=uuid?` → `{ event_id, commission_percent, totals: { tickets_sold, revenue, platform_fee, promoter_net, check_ins }, payouts: { paid_out, balance }, daily: [{ date, tickets_sold, revenue }] }`. `totals` dan `daily` mengikuti filter event (tanggal WIB); `payouts` selalu total akun promotor; `commission_percent` tarif aktif promotor.
+
+### Jadwal penjualan & kode promo (promotor)
+
+Semua endpoint memerlukan role `promotor` approved; kategori/event/jadwal/promo milik promotor lain → `404 NOT_FOUND` (tanpa membocorkan keberadaan).
+
+- `GET /promotor/categories/:categoryId/sale-windows` → `{ "sale_windows": [{ id, category_id, name, starts_at, ends_at, price }] }` urut waktu.
+- `POST /promotor/categories/:categoryId/sale-windows` body `{ name (1..80), starts_at, ends_at, price (int >= 0) }` → `201` objek sale window. `starts_at < ends_at`; jadwal tidak boleh tumpang tindih pada kategori yang sama (`400 VALIDATION_ERROR`). Audit: `sale_window_create`.
+- `PATCH /promotor/sale-windows/:windowId` body sebagian field yang sama → `200` objek sale window. Audit: `sale_window_update`.
+- `DELETE /promotor/sale-windows/:windowId` → `204`. Audit: `sale_window_delete`.
+- `GET /promotor/promos` → `{ "promos": [{ id, event_id, code, discount_type, value, max_uses, used_count, starts_at, expires_at, active, created_at }] }` milik promotor (terbaru dulu).
+- `POST /promotor/promos` body `{ code (2..40, di-uppercase), event_id? (nullable), discount_type: "percent" | "fixed", value (int >= 1; percent maks 100), max_uses? (int >= 1 | null), starts_at?, expires_at?, active? }` → `201` objek promo. Kode unik per promotor (`409 PROMO_CODE_EXISTS`); `starts_at < expires_at`; event yang dirujuk harus milik promotor. Audit: `promo_create`.
+- `PATCH /promotor/promos/:promoId` body sebagian field → `200` objek promo. Audit: `promo_update`.
+- `DELETE /promotor/promos/:promoId` → `204`; promo yang sudah dipakai order → `409 PROMO_HAS_ORDERS` (nonaktifkan saja lewat `active: false`). Audit: `promo_delete`.
 
 ## Admin: approval event & staff
 
-- `GET /admin/events?status=pending_review` memfilter antrean review. Objek admin event menambah field `status, published_at, rejection_reason, promoter`.
+- `GET /admin/events?status=pending_review` memfilter antrean review; nilai status di luar `draft/pending_review/approved/rejected` → `400 VALIDATION_ERROR`. Objek admin event sudah memuat `featured, status, published_at, rejection_reason, promoter`, field detail event, dan `categories`.
 - `POST /admin/events/:id/approve` → hanya dari `pending_review`; menjadi `approved`, `published: true`, `published_at` terisi. Selain itu `409 INVALID_EVENT_STATE`. Audit: `event_approve`.
 - `POST /admin/events/:id/reject` body `{ "reason": "..." }` → hanya dari `pending_review`; menjadi `rejected`, `published: false`, alasan tersimpan. Audit: `event_reject`.
 - `GET /admin/events/:id/staff` dan `PUT /admin/events/:id/staff` (body sama dengan promotor) untuk menugaskan petugas; audit: `event_staff_update`.
@@ -244,6 +284,8 @@ Response `201`:
 { "access_token": "opaque-token", "payment_url": "https://app.sandbox.midtrans.com/snap/...", "expires_at": "2026-12-26T10:10:00.000Z" }
 ```
 
+Saat order dibuat oleh pembeli yang login (session cookie/Bearer `buyer`), `buyer_id` langsung diisi. Checkout guest tetap boleh tanpa token.
+
 Error: `400 VALIDATION_ERROR`; `404 CATEGORY_NOT_FOUND`; `409 TICKET_SOLD_OUT`; `502 PAYMENT_PROVIDER_ERROR`; `429 RATE_LIMITED`.
 
 ### GET /orders/:access_token
@@ -255,7 +297,12 @@ Response `200`:
   "status": "paid",
   "qty": 2,
   "total": 200000,
+  "unit_price": 100000,
+  "discount": 0,
+  "promo_code": null,
+  "email_status": "queued",
   "expires_at": "2026-12-26T10:10:00.000Z",
+  "server_time": "2026-12-26T10:00:00.000Z",
   "payment_url": null,
   "event": { "id": "uuid", "name": "Konser Demo", "venue": "GBK", "starts_at": "2026-12-31T12:00:00.000Z" },
   "category": { "id": "uuid", "name": "Reguler", "price": 100000 },
@@ -317,7 +364,15 @@ Query opsional: `actor` (UUID user atau email user, case-insensitive untuk email
 
 Response `200`: `{ "logs": [{ id, actor_user_id, actor_role, actor_email, action, entity_type, entity_id, metadata, created_at }], "total": n }` urut `created_at` turun (lalu `id` turun). `actor_email` dari tabel `users` bila ada. Aktor tidak dikenal -> daftar kosong.
 
-Aksi penting yang dicatat: `admin_login`; `promotor_register`, `promotor_approve`, `promotor_reject`, `promotor_commission_update`, `promotor_payout_create`; `event_approve`, `event_reject`, `event_create`, `event_update`, `event_delete`, `event_submit`; `category_create`, `category_update`, `category_delete`; `event_staff_update`; `sale_window_create`, `sale_window_update`, `sale_window_delete`; `promo_create`, `promo_update`, `promo_delete`; `order_resolve`.
+Aksi penting yang dicatat: `admin_login`; `promotor_register`, `promotor_approve`, `promotor_reject`, `promotor_commission_update`, `promotor_payout_create`; `user_create`, `user_approve`, `user_reject`; `event_approve`, `event_reject`, `event_create`, `event_update`, `event_delete`, `event_submit`; `category_create`, `category_update`, `category_delete`; `event_staff_update`; `sale_window_create`, `sale_window_update`, `sale_window_delete`; `promo_create`, `promo_update`, `promo_delete`; `order_resolve`.
+
+## Pembayaran mock
+
+### POST /mock-pay/:orderId
+
+Hanya aktif saat `PAYMENT_MODE=mock`; di mode `midtrans` (atau bila `orderId` tidak dikenal/bukan UUID) → `404 NOT_FOUND`. Tanpa auth, rate limit default. Menandai order lunas lewat alur yang sama dengan webhook (idempoten; tiket + email terbit) dan response `200`: `{ "access_token": "<token order>" }`.
+
+Dipakai halaman `/mock-pay/:orderId` untuk demo lokal dan load test; jangan diekspos di deployment produksi.
 
 ## Webhook pembayaran
 
@@ -391,14 +446,19 @@ Response selalu `200` untuk hasil scan yang valid diproses:
 | 400 | `VALIDATION_ERROR` | Body/parameter tidak valid |
 | 400 | `AMOUNT_MISMATCH` | Nominal webhook ≠ total order |
 | 400 | `INVALID_IMAGE` | File poster bukan PNG/JPEG/WebP valid |
+| 400 | `INVALID_MAGIC_LINK` | Token magic link tidak valid/kedaluwarsa/sudah dipakai |
 | 400 | `INVALID_STAFF` | User yang ditugaskan bukan petugas approved |
 | 400 | `PROMO_INVALID` | Kode promo tidak valid/nonaktif/kedaluwarsa/salah event |
 | 401 | `UNAUTHORIZED` | Token tidak ada/invalid/kedaluwarsa |
 | 401 | `INVALID_CREDENTIALS` | Login gagal |
+| 403 | `ACCOUNT_PENDING` | Promotor belum disetujui admin |
+| 403 | `ACCOUNT_REJECTED` | Akun ditolak admin |
 | 403 | `FORBIDDEN` | Role tidak sesuai |
 | 403 | `INVALID_SIGNATURE` | Signature webhook salah |
 | 404 | `NOT_FOUND` | Resource/token tidak ditemukan |
 | 404 | `CATEGORY_NOT_FOUND` | Kategori order tidak ada |
+| 409 | `EMAIL_TAKEN` | Email sudah terdaftar saat admin membuat akun |
+| 409 | `CANNOT_MODIFY_SELF` | Admin mencoba menolak akunnya sendiri |
 | 409 | `TICKET_SOLD_OUT` | Stok tidak cukup ("Tiket habis") |
 | 409 | `QUOTA_BELOW_TAKEN` | Kuota baru < taken |
 | 409 | `EVENT_HAS_ORDERS` | Hapus event yang sudah punya pesanan |
@@ -406,6 +466,7 @@ Response selalu `200` untuk hasil scan yang valid diproses:
 | 409 | `EVENT_LOCKED` | Promotor mengedit event yang sedang review/approved |
 | 409 | `INVALID_EVENT_STATE` | Transisi status event tidak diizinkan |
 | 409 | `SALE_WINDOW_CLOSED` | Kategori tidak sedang dijual pada tahap aktif |
+| 409 | `NOT_ON_SALE` | Event sudah on sale / tidak punya jadwal mendatang saat daftar notifikasi |
 | 409 | `PROMO_EXHAUSTED` | Kuota kode promo sudah habis |
 | 409 | `PROMO_CODE_EXISTS` | Kode promo sudah dipakai promotor yang sama |
 | 409 | `PROMO_HAS_ORDERS` | Hapus promo yang sudah punya pesanan |
@@ -414,9 +475,10 @@ Response selalu `200` untuk hasil scan yang valid diproses:
 | 409 | `INSUFFICIENT_BALANCE` | Nominal payout melebihi saldo promotor |
 | 409 | `PROMO_UNAVAILABLE` | Kuota/masa berlaku promo tidak tersedia saat resolve mark_paid |
 | 413 | `PAYLOAD_TOO_LARGE` | File upload melebihi 2 MB |
+| 502 | `STORAGE_UNAVAILABLE` | Upload poster ke object storage (R2) gagal |
 | 429 | `RATE_LIMITED` | Lewat batas rate limit |
 | 502 | `PAYMENT_PROVIDER_ERROR` | Gagal membuat URL bayar di gateway |
 
-## Di luar V1
+## Di luar scope saat ini
 
-Dashboard penjualan real-time (R10), refund otomatis gateway, transfer tiket, reset password, scan offline, waiting room, denah kursi.
+Dashboard penjualan real-time (R10 masih agregasi saat halaman dimuat), refund otomatis gateway, transfer tiket, reset password, scan offline, waiting room, denah kursi, deploy publik.

@@ -17,10 +17,12 @@ import {
 import type { PromotorEvent } from './api';
 import { Admin } from './Admin';
 import { EventDetailFields } from './EventDetailFields';
+import { PosterFileInput } from './PosterFileInput';
 import { PromotorDashboardStats } from './PromotorDashboardStats';
 import { PromotorPromos } from './PromotorPromos';
 import { PromotorSaleWindows } from './PromotorSaleWindows';
 import { DashboardLayout, SiteFooter, SiteHeader } from './SiteChrome';
+import { ListSkeleton } from './Skeleton';
 import { formatters, useLanguage } from './i18n';
 import {
   detailFormFromEvent,
@@ -249,7 +251,7 @@ function PromotorDashboard({ token, onLogout }: { token: string; onLogout: () =>
                 </button>
               </div>
             ) : events === null ? (
-              <p role="status">{t.loadingEvents}</p>
+              <ListSkeleton label={t.loadingEvents} rows={3} />
             ) : events.length === 0 ? (
               <p className="empty">{t.noEventsFormHint}</p>
             ) : (
@@ -359,15 +361,13 @@ function CreatePromotorEvent({
               />
             </label>
             <div className="span-2 poster-upload">
-              <label>
-                {t.posterLabel}
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => void pickPoster(e.target.files?.[0])}
-                />
-                <span className="field-hint">{t.posterHint}</span>
-              </label>
+              <PosterFileInput
+                label={t.posterLabel}
+                hint={t.posterHint}
+                posterUrl={posterUrl}
+                onPick={(file) => void pickPoster(file)}
+                disabled={uploadBusy}
+              />
               {posterUrl && (
                 <img
                   className="poster-preview"
@@ -506,15 +506,13 @@ function PromotorEventCard({
                 />
               </label>
               <div className="span-2 poster-upload">
-                <label>
-                  {t.replacePoster}
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) => void pickPoster(e.target.files?.[0])}
-                  />
-                  <span className="field-hint">{t.posterHint}</span>
-                </label>
+                <PosterFileInput
+                  label={t.replacePoster}
+                  hint={t.posterHint}
+                  posterUrl={posterUrl}
+                  onPick={(file) => void pickPoster(file)}
+                  disabled={uploadBusy}
+                />
                 {posterUrl && (
                   <img
                     className="poster-preview"
@@ -652,7 +650,7 @@ function PromotorStaff({
         </p>
       )}
       {petugas === null ? (
-        <p className="meta">{t.loadingStaff}</p>
+        <ListSkeleton label={t.loadingStaff} rows={1} />
       ) : petugas.length === 0 ? (
         <p className="meta">{t.noStaffAccounts}</p>
       ) : (

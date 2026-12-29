@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { listAuditLogs } from './api';
 import type { AuditLogEntry, AuditLogFilters } from './api';
 import { formatters, useLanguage } from './i18n';
+import { ListSkeleton } from './Skeleton';
 
 const PAGE_SIZE = 50;
 
@@ -193,7 +194,7 @@ export function AdminAuditLog({
         </p>
       )}
       {logs === null ? (
-        <p role="status">{t.loadingAudit}</p>
+        <ListSkeleton label={t.loadingAudit} rows={3} />
       ) : logs.length === 0 ? (
         <p className="empty">{t.noAuditMatch}</p>
       ) : (

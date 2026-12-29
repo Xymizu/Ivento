@@ -20,6 +20,7 @@ process.env.MIDTRANS_SIGNATURE_KEY = 'test-signature-key';
 process.env.RATE_LIMIT_DISABLED = 'true';
 process.env.APP_BASE_URL = 'http://localhost:3000';
 process.env.NODE_ENV = 'test';
+process.env.STORAGE_DRIVER = 'local';
 process.env.UPLOAD_DIR = path.join(tmpdir(), `ivento-uploads-${suffix}`);
 
 const { hash } = await import('bcryptjs');
@@ -58,8 +59,13 @@ async function api(method: string, pathName: string, body?: unknown, token?: str
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
 
-async function upload(token: string, data: Buffer, contentType: string) {
-  const res = await fetch(`${baseUrl}/promotor/upload/poster`, {
+async function upload(
+  token: string,
+  data: Buffer,
+  contentType: string,
+  pathName = '/promotor/upload/poster',
+) {
+  const res = await fetch(`${baseUrl}${pathName}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': contentType },
     body: new Uint8Array(data),
@@ -171,6 +177,16 @@ test('promotor: draft tidak tayang, IDOR 404, validasi upload poster', async () 
   const tooLarge = await upload(promoterAToken, oversized, 'image/png');
   assert.equal(tooLarge.status, 413);
   assert.equal(tooLarge.body.error.code, 'PAYLOAD_TOO_LARGE');
+
+  const adminUploaded = await upload(adminToken, png, 'image/png', '/admin/upload/poster');
+  assert.equal(adminUploaded.status, 201);
+  assert.match(adminUploaded.body.url, /^\/uploads\/[a-f0-9-]+\.png$/);
+  assert.equal((await fetch(`${baseUrl}${adminUploaded.body.url}`)).status, 200);
+  const promoterToAdmin = await upload(promoterAToken, png, 'image/png', '/admin/upload/poster');
+  assert.equal(promoterToAdmin.status, 403);
+  const adminFake = await upload(adminToken, Buffer.from('bukan gambar'), 'image/png', '/admin/upload/poster');
+  assert.equal(adminFake.status, 400);
+  assert.equal(adminFake.body.error.code, 'INVALID_IMAGE');
 });
 
 test('promotor: submit, approval/reject admin, event approved tampil publik, audit log', async () => {

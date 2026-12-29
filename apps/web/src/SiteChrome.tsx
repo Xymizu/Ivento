@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { getMe } from './api';
+import type { Me } from './api';
 import { useLanguage } from './i18n';
 
 type SiteHeaderProps = {
@@ -12,16 +14,54 @@ function isPromoterArea() {
   return path.startsWith('/promotor') || path.startsWith('/admin');
 }
 
-export function SiteHeader({ ctaHref = '/#events', hideNav = false }: SiteHeaderProps) {
+function isCurrentLink(href: string) {
+  const path = window.location.pathname;
+  if (href === '/events') {
+    return path === '/events' || path === '/events/' || path.startsWith('/events/');
+  }
+  if (href === '/buyer/tickets') return path.startsWith('/buyer/tickets');
+  if (href === '/promotor') return path.startsWith('/promotor');
+  if (href === '/admin') return path.startsWith('/admin');
+  if (href === '/login') return path === '/login' || path.startsWith('/buyer/login');
+  return path === href;
+}
+
+export function SiteHeader({ ctaHref = '/events', hideNav = false }: SiteHeaderProps) {
   const [open, setOpen] = useState(false);
+  const [me, setMe] = useState<Me | null>(null);
   const { lang, setLang, t } = useLanguage();
   const promoterArea = isPromoterArea();
+
+  useEffect(() => {
+    if (promoterArea || hideNav) return;
+    let cancelled = false;
+    getMe()
+      .then((account) => {
+        if (!cancelled) setMe(account);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [promoterArea, hideNav]);
+
+  const accountLink =
+    me?.role === 'admin'
+      ? { href: '/admin', label: t.navAdmin }
+      : me?.role === 'promotor'
+        ? { href: '/promotor', label: t.navPromotor }
+        : null;
   const navLinks = promoterArea
-    ? [{ href: '/#events', label: t.navEvents }]
+    ? [{ href: '/events', label: t.navEvents }]
     : [
-        { href: '/#events', label: t.navEvents },
+        { href: '/events', label: t.navEvents },
         { href: '/buyer/tickets', label: t.navTickets },
-        { href: '/login', label: t.navLogin },
+        ...(accountLink
+          ? [accountLink]
+          : [
+              { href: '/promotor', label: t.navPromotor },
+              ...(me?.role === 'buyer' ? [] : [{ href: '/login', label: t.navLogin }]),
+            ]),
       ];
 
   useEffect(() => {
@@ -57,7 +97,12 @@ export function SiteHeader({ ctaHref = '/#events', hideNav = false }: SiteHeader
         <nav id="site-nav" className={open ? 'site-nav open' : 'site-nav'} aria-label={t.navAria}>
           {!hideNav &&
             navLinks.map((link) => (
-              <a key={link.href} href={link.href} onClick={() => setOpen(false)}>
+              <a
+                key={link.href}
+                href={link.href}
+                aria-current={isCurrentLink(link.href) ? 'page' : undefined}
+                onClick={() => setOpen(false)}
+              >
                 {link.label}
               </a>
             ))}
@@ -165,7 +210,7 @@ export function SiteFooter() {
           {!promoterArea && (
             <div className="footer-group">
               <p className="footer-group-label">{t.footerBuyerGroup}</p>
-              <a href="/">{t.footerEvents}</a>
+              <a href="/events">{t.footerEvents}</a>
               <a href="/buyer/tickets">{t.footerTickets}</a>
               <a href="/buyer/login">{t.footerLogin}</a>
             </div>

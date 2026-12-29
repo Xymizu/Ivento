@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { createPromo, deletePromo, listPromos, updatePromo } from './api';
 import type { PromoCode, PromoDiscountType, PromotorEvent } from './api';
 import { formatters, useLanguage } from './i18n';
+import { ListSkeleton } from './Skeleton';
 
 type Shared = {
   token: string;
@@ -190,7 +191,7 @@ export function PromotorPromos({
 
       <div className="event-list section">
         {promos === null ? (
-          <p role="status">{t.promoLoading}</p>
+          <ListSkeleton label={t.promoLoading} rows={3} />
         ) : promos.length === 0 ? (
           <p className="empty">{t.promoEmpty}</p>
         ) : (

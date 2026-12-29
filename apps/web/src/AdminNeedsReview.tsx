@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { listNeedsReview, resolveNeedsReview } from './api';
 import type { NeedsReviewOrder } from './api';
 import { formatters, useLanguage } from './i18n';
+import { ListSkeleton } from './Skeleton';
 
 export function AdminNeedsReview({
   token,
@@ -58,7 +59,7 @@ export function AdminNeedsReview({
         </p>
       )}
       {orders === null ? (
-        <p role="status">{t.loadingNeedsReview}</p>
+        <ListSkeleton label={t.loadingNeedsReview} rows={2} />
       ) : orders.length === 0 ? (
         <p className="empty">{t.noNeedsReview}</p>
       ) : (

@@ -8,6 +8,7 @@ const apiPrefixes = [
   '/admin',
   '/promotor',
   '/uploads',
+  '/media',
   '/orders',
   '/buyer',
   '/webhooks',

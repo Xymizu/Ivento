@@ -48,7 +48,15 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     });
     return;
   }
-  console.error(err);
+  const requestId = res.getHeader('X-Request-Id');
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      requestId: typeof requestId === 'string' ? requestId : undefined,
+      message: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
+    }),
+  );
   res.status(500).json({
     error: { code: 'INTERNAL_ERROR', message: localizeMessage('Terjadi kesalahan server', lang) },
   });
