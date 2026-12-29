@@ -589,14 +589,6 @@ function Hero({
           </div>
           {serverTime && (
             <div className="hero-facts">
-              <span className="hero-fact">
-                <Countdown
-                  target={featured.starts_at}
-                  serverTime={serverTime}
-                  prefix={t.detailCountdownPrefix}
-                  expiredText={t.detailEventStarted}
-                />
-              </span>
               {minPrice !== null && (
                 <span className="hero-fact">
                   {t.fromPrice} {fmt.price(minPrice)}
